@@ -9,6 +9,7 @@ export const STORY_PATH_PREFIXES = [
   'mypage_communications/',
   'produce_communication_cheers/',
   'produce_communication_auditions/',
+  'produce_communication_judges/',
   'produce_communication_televisions/',
   'business_unit_communication/',
   'poker_produce_events/',
