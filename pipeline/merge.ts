@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Papa from 'papaparse';
-import { normalizeStoryPath, trimSpaces } from '../src/core/normalize';
+import { decodeCsvNewlines, normalizeLookupText, normalizeStoryPath, trimSpaces } from '../src/core/normalize';
 import { readTextUtf8, toPosixPath, walkFiles } from './utils';
 
 export type DataLayerTier = 'upstream' | 'local' | 'ai';
@@ -27,6 +27,8 @@ export interface StoryMergeResult {
   supersededAi: SupersededAiEntry[];
   skippedNoInfo: string[];
   duplicates: Array<{ infoPath: string; kept: string; ignored: string; tier: DataLayerTier }>;
+  patchedStories: number;
+  patchedRows: number;
 }
 
 function extractStoryMeta(csvText: string): { infoPath: string | null; translator: string } {
@@ -118,7 +120,97 @@ export function mergeStoryLayers(options: {
     }
   }
 
-  return { stories, supersededAi, skippedNoInfo, duplicates };
+  const patchFiles: string[] = [];
+  for (const dir of [options.localDir, options.aiDir]) {
+    if (!dir) continue;
+    const p = path.join(dir, 'story-patches.csv');
+    if (fs.existsSync(p)) patchFiles.push(p);
+  }
+  const { patchedStories, patchedRows } = applyStoryRowPatches(stories, patchFiles);
+
+  return { stories, supersededAi, skippedNoInfo, duplicates, patchedStories, patchedRows };
+}
+
+/**
+ * Fills empty `trans` cells in already-merged stories using row-level patch CSVs
+ * (`info,id,text,trans`) in priority order (e.g. local > ai). Existing non-empty
+ * translations are never overwritten, so upstream human fixes take precedence automatically.
+ */
+export function applyStoryRowPatches(
+  stories: Map<string, MergedStoryEntry>,
+  patchFilePathsInPriorityOrder: readonly string[],
+): { patchedStories: number; patchedRows: number } {
+  if (patchFilePathsInPriorityOrder.length === 0) {
+    return { patchedStories: 0, patchedRows: 0 };
+  }
+
+  // infoPath -> Map<`${id}\0${normText}`, trans>
+  const patchIndex = new Map<string, Map<string, string>>();
+  for (const filePath of patchFilePathsInPriorityOrder) {
+    if (!fs.existsSync(filePath)) continue;
+    const parsed = Papa.parse<Record<string, string>>(readTextUtf8(filePath), {
+      header: true,
+      skipEmptyLines: true,
+    });
+    for (const row of parsed.data) {
+      const infoRaw = trimSpaces(row.info);
+      const id = trimSpaces(row.id);
+      const textNorm = normalizeLookupText(decodeCsvNewlines(row.text ?? '', false));
+      const trans = (row.trans ?? '').trim();
+      if (!infoRaw || !textNorm || !trans) continue;
+      const infoPath = normalizeStoryPath(infoRaw);
+      let storyMap = patchIndex.get(infoPath);
+      if (!storyMap) {
+        storyMap = new Map<string, string>();
+        patchIndex.set(infoPath, storyMap);
+      }
+      const key = `${id}\0${textNorm}`;
+      if (!storyMap.has(key)) {
+        storyMap.set(key, trans);
+      }
+    }
+  }
+
+  let patchedStories = 0;
+  let patchedRows = 0;
+
+  for (const [infoPath, storyPatches] of patchIndex) {
+    const entry = stories.get(infoPath);
+    if (!entry) continue;
+
+    const parsed = Papa.parse<Record<string, string>>(entry.content, {
+      header: true,
+      skipEmptyLines: true,
+    });
+    const fields = parsed.meta.fields;
+    if (!fields || fields.length === 0) continue;
+
+    let changed = 0;
+    for (const row of parsed.data) {
+      const id = trimSpaces(row.id);
+      if (id === 'info' || id === '译者' || id === 'translator') continue;
+      if ((row.trans ?? '').trim()) continue;
+      const textNorm = normalizeLookupText(decodeCsvNewlines(row.text ?? '', false));
+      if (!textNorm) continue;
+      const patch = storyPatches.get(`${id}\0${textNorm}`);
+      if (patch) {
+        row.trans = patch;
+        changed += 1;
+      }
+    }
+
+    if (changed > 0) {
+      entry.content =
+        Papa.unparse(parsed.data, {
+          columns: fields,
+          newline: '\n',
+        }) + '\n';
+      patchedStories += 1;
+      patchedRows += changed;
+    }
+  }
+
+  return { patchedStories, patchedRows };
 }
 
 /**

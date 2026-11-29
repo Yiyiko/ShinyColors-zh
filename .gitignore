@@ -13,6 +13,8 @@ fixtures/**/*.local.json
 docs/recon/*.local.json
 .local-atlas/
 enza-story-resources.7z等3项文件/
+translations/
+translations.zip
 
 # Upstream mirror synced dynamically by pipeline:sync (do not bloat main branch)
 data/upstream/*

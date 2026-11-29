@@ -156,4 +156,61 @@ describe('P4 translation data pipeline', () => {
     expect(imageCsv).toContain('images/ui/album/parts.json_image,album_parts.png,19');
     expect(fs.readFileSync(path.join(root, 'dist/data/image/my_page_parts.png'), 'utf8')).toBe('NEW_V50_IMG');
   });
+
+  it('fills only empty trans rows in upstream stories via story-patches.csv with local > ai priority', () => {
+    const root = makeTmp();
+    const write = (rel: string, content: string) => {
+      const full = path.join(root, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf8');
+    };
+
+    write('package.json', JSON.stringify({ version: '0.3.3' }));
+    write(
+      'data/upstream/story/s1.csv',
+      [
+        'id,name,text,trans',
+        '1000000000001,真乃,おはよう,社区已有译文',
+        '1000000000002,真乃,ありがとう,',
+        '0000000000000,プロデューサー,また明日な,',
+        'info,produce_events/10.json,,',
+        '译者,社区,,',
+      ].join('\n') + '\n',
+    );
+    write(
+      'data/local/story-patches.csv',
+      [
+        'info,id,text,trans',
+        'produce_events/10.json,1000000000001,おはよう,本地不应覆盖已有译文',
+        'produce_events/10.json,1000000000002,ありがとう,本地优先补洞',
+      ].join('\n') + '\n',
+    );
+    write(
+      'data/ai/story-patches.csv',
+      [
+        'info,id,text,trans',
+        'produce_events/10.json,1000000000002,ありがとう,AI不应覆盖本地补洞',
+        'produce_events/10.json,0000000000000,また明日な,明天见',
+        'produce_events/999.json,0000000000000,存在しない,应安全忽略',
+      ].join('\n') + '\n',
+    );
+
+    const { report } = buildDataDist({ rootDir: root });
+    expect(report.stats.stories).toBe(1);
+    expect(report.stats.upstreamStories).toBe(1);
+    expect(report.stats.supersededAiCount).toBe(0);
+    expect(report.stats.patchedStories).toBe(1);
+    expect(report.stats.patchedStoryRows).toBe(2);
+
+    const storyIndex = JSON.parse(fs.readFileSync(path.join(root, 'dist/story-index.json'), 'utf8'));
+    const emittedCsv = fs.readFileSync(
+      path.join(root, `dist/data/story/${storyIndex[0][1]}.csv`),
+      'utf8',
+    );
+    expect(emittedCsv).toContain('1000000000001,真乃,おはよう,社区已有译文');
+    expect(emittedCsv).toContain('1000000000002,真乃,ありがとう,本地优先补洞');
+    expect(emittedCsv).toContain('0000000000000,プロデューサー,また明日な,明天见');
+    expect(emittedCsv).not.toContain('本地不应覆盖已有译文');
+    expect(emittedCsv).not.toContain('AI不应覆盖本地补洞');
+  });
 });

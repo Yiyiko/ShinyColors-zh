@@ -33,6 +33,8 @@ export interface BuildDistReport {
     upstreamStories: number;
     localStories: number;
     aiStories: number;
+    patchedStories: number;
+    patchedStoryRows: number;
     supersededAiCount: number;
     skippedNoInfoCount: number;
     pictures: number;
@@ -251,6 +253,8 @@ export function buildDataDist(options: BuildDistOptions): {
       upstreamStories,
       localStories,
       aiStories,
+      patchedStories: storyMerge.patchedStories,
+      patchedStoryRows: storyMerge.patchedRows,
       supersededAiCount: storyMerge.supersededAi.length,
       skippedNoInfoCount: storyMerge.skippedNoInfo.length,
       pictures: pictureEntries.length,
@@ -265,7 +269,7 @@ export function buildDataDist(options: BuildDistOptions): {
   writeTextUtf8(path.join(distDir, '.nojekyll'), '');
 
   console.info(
-    `[pipeline:build] Built ${report.stats.stories} stories (upstream=${upstreamStories}, local=${localStories}, ai=${aiStories}, supersededAI=${report.stats.supersededAiCount}), ${report.stats.indexedFiles} manifest files.`,
+    `[pipeline:build] Built ${report.stats.stories} stories (upstream=${upstreamStories}, local=${localStories}, ai=${aiStories}, patched=${report.stats.patchedStories}/${report.stats.patchedStoryRows} rows, supersededAI=${report.stats.supersededAiCount}), ${report.stats.indexedFiles} manifest files.`,
   );
 
   return { manifest, report };
