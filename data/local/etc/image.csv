@@ -5,5 +5,12 @@ images/ui/idol_detail/parts.json_image,idol_detail_parts.png,25
 images/ui/idol_detail/parts_fes.json_image,idol_detail_parts_fes.png,18
 images/ui/idol_portal/parts.json_image,idol_portal_parts.png,12
 images/ui/my_page/parts.json_image,my_page_parts.png,50
+images/ui/poker/parts.json_image,poker_parts.png,4
+images/ui/poker/parts_top.json_image,poker_parts_top.png,4
+images/ui/produce_action/parts_tab_3.json_image,produce_action_parts_tab_3.png,2
+images/ui/produce_area/parts.json_image,produce_area_parts.png,16
 images/ui/produce_deck/parts_deck_edit.json_image,produce_deck_parts_deck_edit.png,19
 images/ui/produce_event/parts_event.json_image,produce_event_parts_event.png,17
+images/ui/produce_item/parts.json_image,produce_item_parts.png,21
+images/ui/start_and_common/parts.json_image,start_and_common_parts.png,13
+images/ui/work_activity_top/parts.json_image,work_activity_top_parts.png,11
