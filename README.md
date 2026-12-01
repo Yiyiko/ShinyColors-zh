@@ -38,9 +38,9 @@
 
 ## 数据同步与优先级架构
 
-GitHub Actions 每日定时（北京时间 04:00）自动从 `ShinyGroup/SCTranslationData@master` 拉取最新译文并构建发布至 `gh-pages` 分支。合并同一剧情或词条时严格遵守：
+GitHub Actions 每日定时（北京时间 04:00）自动从新一代结构化汉化资源仓库 [`Yiyiko/SCTranslationData-zh@main`](https://github.com/Yiyiko/SCTranslationData-zh)（承接整理自 [`ShinyGroup/SCTranslationData`](https://github.com/ShinyGroup/SCTranslationData)）拉取最新译文并构建发布至 `gh-pages` 分支。译者可使用配套桌面/网页端工作台 [**SC Translation Studio**](https://github.com/Yiyiko/SCTranslationStudio) 可视化检索未翻/AI 剧情、一键导出原文并留名投稿。合并同一剧情或词条时严格遵守：
 
-`upstream（社区人工译文） > local（本项目人工修订） > ai（AI 机翻补译）`
+`upstream（SCTranslationData-zh 人工层） > local（本项目人工修订） > upstream-ai / ai（AI 机翻补译）`
 
 当社区上游补充了人工译文时，构建流水线会自动跳过对应 AI 译文，并在 `build-report.json` 中记录可清理清单。
 

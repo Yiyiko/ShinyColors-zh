@@ -45,7 +45,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Sync upstream ShinyGroup/SCTranslationData
+      - name: Sync upstream Yiyiko/SCTranslationData-zh
         run: pnpm run pipeline:sync
 
       - name: Lint local & AI translations (plus advisory upstream check)

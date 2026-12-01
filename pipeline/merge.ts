@@ -59,6 +59,7 @@ function extractStoryMeta(csvText: string): { infoPath: string | null; translato
 export function mergeStoryLayers(options: {
   upstreamDir?: string;
   localDir?: string;
+  upstreamAiDir?: string;
   aiDir?: string;
   baseDir?: string;
 }): StoryMergeResult {
@@ -70,6 +71,7 @@ export function mergeStoryLayers(options: {
   const tiers: Array<{ tier: DataLayerTier; dir?: string }> = [
     { tier: 'upstream', dir: options.upstreamDir },
     { tier: 'local', dir: options.localDir },
+    { tier: 'ai', dir: options.upstreamAiDir },
     { tier: 'ai', dir: options.aiDir },
   ];
 
@@ -121,7 +123,7 @@ export function mergeStoryLayers(options: {
   }
 
   const patchFiles: string[] = [];
-  for (const dir of [options.localDir, options.aiDir]) {
+  for (const dir of [options.localDir, options.upstreamAiDir, options.aiDir]) {
     if (!dir) continue;
     const p = path.join(dir, 'story-patches.csv');
     if (fs.existsSync(p)) patchFiles.push(p);

@@ -213,4 +213,32 @@ describe('P4 translation data pipeline', () => {
     expect(emittedCsv).not.toContain('本地不应覆盖已有译文');
     expect(emittedCsv).not.toContain('AI不应覆盖本地补洞');
   });
+
+  it('merges SCTranslationData-zh .upstream-ai layer below upstream and local', () => {
+    const root = makeTmp();
+    const write = (rel: string, content: string) => {
+      const full = path.join(root, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf8');
+    };
+    write('package.json', JSON.stringify({ version: '0.3.6' }));
+    write(
+      'data/upstream/story/櫻木真乃/s1.csv',
+      'id,name,text,trans\n1000000000001,真乃,おはよう,人工译文\ninfo,produce_events/101.json,,\n译者,人工,,\n',
+    );
+    write(
+      'data/upstream/.upstream-ai/story/produce_events/101.csv',
+      'id,name,text,trans\n1000000000001,真乃,おはよう,数据仓AI被覆盖\ninfo,produce_events/101.json,,\n译者,AI(deepseek-v4.1-flash),,\n',
+    );
+    write(
+      'data/upstream/.upstream-ai/story/produce_events/102.csv',
+      'id,name,text,trans\n1000000000002,灯织,こんばんは,数据仓AI兜底\ninfo,produce_events/102.json,,\n译者,AI(deepseek-v4.1-flash),,\n',
+    );
+
+    const { report } = buildDataDist({ rootDir: root });
+    expect(report.stats.stories).toBe(2);
+    expect(report.stats.upstreamStories).toBe(1);
+    expect(report.stats.aiStories).toBe(1);
+    expect(report.stats.supersededAiCount).toBe(1);
+  });
 });

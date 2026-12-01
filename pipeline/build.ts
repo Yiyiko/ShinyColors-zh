@@ -119,9 +119,13 @@ export function buildDataDist(options: BuildDistOptions): {
   const distStoryDir = path.join(distDataDir, 'story');
 
   const upstreamDir = path.join(rootDir, 'data', 'upstream');
+  const upstreamAiDir = path.join(upstreamDir, '.upstream-ai');
+  const hasUpstreamAi = fs.existsSync(upstreamAiDir);
   const localDir = path.join(rootDir, 'data', 'local');
   const aiDir = path.join(rootDir, 'data', 'ai');
-  const priorityDirs = [upstreamDir, localDir, aiDir];
+  const priorityDirs = hasUpstreamAi
+    ? [upstreamDir, localDir, upstreamAiDir, aiDir]
+    : [upstreamDir, localDir, aiDir];
 
   fs.mkdirSync(distDir, { recursive: true });
   fs.rmSync(distDataDir, { recursive: true, force: true });
@@ -131,6 +135,7 @@ export function buildDataDist(options: BuildDistOptions): {
   const storyMerge = mergeStoryLayers({
     upstreamDir,
     localDir,
+    upstreamAiDir: hasUpstreamAi ? upstreamAiDir : undefined,
     aiDir,
     baseDir: rootDir,
   });

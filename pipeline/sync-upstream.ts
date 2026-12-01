@@ -19,8 +19,8 @@ export function syncUpstream(options: {
   repoUrl?: string;
   branch?: string;
 }): UpstreamMeta {
-  const repo = options.repoUrl ?? process.env.UPSTREAM_REPO ?? 'https://github.com/ShinyGroup/SCTranslationData.git';
-  const branch = options.branch ?? process.env.UPSTREAM_BRANCH ?? 'master';
+  const repo = options.repoUrl ?? process.env.UPSTREAM_REPO ?? 'https://github.com/Yiyiko/SCTranslationData-zh.git';
+  const branch = options.branch ?? process.env.UPSTREAM_BRANCH ?? 'main';
   const upstreamDir = path.join(options.rootDir, 'data', 'upstream');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sczh-upstream-'));
 
@@ -45,7 +45,12 @@ export function syncUpstream(options: {
     }
 
     clearDirKeepGitkeep(upstreamDir);
-    const fileCount = copyTree(srcDataDir, upstreamDir);
+    let fileCount = copyTree(srcDataDir, upstreamDir);
+
+    const srcAiDir = path.join(tmpDir, 'ai');
+    if (fs.existsSync(srcAiDir)) {
+      fileCount += copyTree(srcAiDir, path.join(upstreamDir, '.upstream-ai'));
+    }
 
     const meta: UpstreamMeta = {
       repo,
