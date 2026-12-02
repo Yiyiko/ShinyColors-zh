@@ -271,7 +271,7 @@ export class BilingualSettingsPanel {
           border-radius: 9px; padding: 10px 12px; margin-bottom: 10px;
         }
         .slider-row {
-          display: grid; grid-template-columns: 145px 1fr 44px; align-items: center;
+          display: grid; grid-template-columns: 145px 1fr 62px; align-items: center;
           gap: 8px; margin-bottom: 7px; font-size: 11px; color: #cbd5e1;
         }
         .slider-row:last-child { margin-bottom: 0; }
@@ -307,6 +307,11 @@ export class BilingualSettingsPanel {
         <div id="bi-preview-wrap">${this.renderPreviewHtml(cfg)}</div>
 
         <div class="controls">
+          <div class="slider-row">
+            <span>字幕打字速度（慢→快）</span>
+            <input type="range" id="bi-cps" min="5" max="60" step="1" value="${cfg.typewriterCps}" />
+            <span class="val" id="bi-cps-val">${cfg.typewriterCps}字/秒</span>
+          </div>
           <div class="slider-row">
             <span>方案 3 · 日文字号比例</span>
             <input type="range" id="bi-jp-scale" min="50" max="85" step="1" value="${Math.round(cfg.inBoxJpScale * 100)}" />
@@ -396,6 +401,7 @@ export class BilingualSettingsPanel {
       });
     };
 
+    bindSlider('bi-cps', 'bi-cps-val', '字/秒', (n) => ({ typewriterCps: n }));
     bindSlider('bi-jp-scale', 'bi-jp-scale-val', '%', (n) => ({ inBoxJpScale: n / 100 }));
     bindSlider('bi-cn-scale', 'bi-cn-scale-val', '%', (n) => ({ inBoxCnScale: n / 100 }));
     bindSlider('bi-float-jp-size', 'bi-float-jp-val', 'px', (n) => ({ floatJpFontSize: n }));

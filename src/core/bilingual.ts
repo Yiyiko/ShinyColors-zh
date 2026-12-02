@@ -19,6 +19,8 @@ export interface BilingualConfig {
   showCopyButton: boolean;
   /** In `bottom-cn` mode, prefer placing the bar just outside the bottom of the canvas when viewport space permits */
   bottomOutsideCanvas: boolean;
+  /** Secondary subtitle typewriter speed in characters per second (5 - 60, default 18) */
+  typewriterCps: number;
 }
 
 export interface BilingualPair {
@@ -62,7 +64,13 @@ export const DEFAULT_BILINGUAL_CONFIG: BilingualConfig = {
   overlayOpacity: 0.82,
   showCopyButton: true,
   bottomOutsideCanvas: true,
+  typewriterCps: 18,
 };
+
+export function getTypewriterIntervalMs(cps: number): number {
+  const safeCps = clamp(cps, 5, 60, DEFAULT_BILINGUAL_CONFIG.typewriterCps);
+  return Math.max(16, Math.round(1000 / safeCps));
+}
 
 function clamp(val: number, min: number, max: number, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
@@ -99,6 +107,9 @@ export function sanitizeBilingualConfig(raw?: Partial<BilingualConfig> | null): 
       typeof src.bottomOutsideCanvas === 'boolean'
         ? src.bottomOutsideCanvas
         : DEFAULT_BILINGUAL_CONFIG.bottomOutsideCanvas,
+    typewriterCps: Math.round(
+      clamp(src.typewriterCps ?? DEFAULT_BILINGUAL_CONFIG.typewriterCps, 5, 60, 18),
+    ),
   };
 }
 

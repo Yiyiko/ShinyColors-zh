@@ -1,4 +1,9 @@
-import type { BilingualConfig, BilingualPair, BilingualStore } from '../core/bilingual';
+import {
+  type BilingualConfig,
+  type BilingualPair,
+  type BilingualStore,
+  getTypewriterIntervalMs,
+} from '../core/bilingual';
 
 function escapeHtml(text: string): string {
   return text
@@ -34,8 +39,6 @@ function formatProgressiveHtml(fullText: string, revealedCount: number): string 
   const hidden = escapeHtml(chars.slice(count).join('')).replace(/\n/g, '<br/>');
   return hidden ? `${revealed}<span style="visibility:hidden">${hidden}</span>` : revealed;
 }
-
-const OVERLAY_CHAR_INTERVAL_MS = 32;
 
 /**
  * Independent Shadow DOM subtitle layer powering:
@@ -117,7 +120,7 @@ export class BilingualOverlay {
         if (this.revealedCount >= totalChars) {
           this.stopTypeTimer();
         }
-      }, OVERLAY_CHAR_INTERVAL_MS);
+      }, getTypewriterIntervalMs(cfg.typewriterCps));
     } else {
       this.revealedCount = Number.MAX_SAFE_INTEGER;
       this.render();

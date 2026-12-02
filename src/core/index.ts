@@ -4,6 +4,7 @@ export {
   computeInBoxLayout,
   DEFAULT_BILINGUAL_CONFIG,
   estimateTextWidth,
+  getTypewriterIntervalMs,
   loadBilingualConfig,
   sanitizeBilingualConfig,
   saveBilingualConfig,

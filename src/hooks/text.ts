@@ -3,6 +3,7 @@ import {
   type BilingualPair,
   computeInBoxLayout,
   estimateTextWidth,
+  getTypewriterIntervalMs,
 } from '../core/bilingual';
 import { PixiTextMatcher, STORY_TAG_MARKER } from '../core/text-matcher';
 import type { HookContext, HookInstallResult } from './types';
@@ -177,7 +178,6 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     let wrappedCount = 0;
 
     // Bilingual runtime state for Plan 3 (in-box two-layer PixiJS) and Plan 4 (DOM overlays)
-    const AUX_CHAR_INTERVAL_MS = 34;
     const baseStateMap = new WeakMap<object, SavedBaseTextState>();
     const auxTextMap = new WeakMap<object, EzgTextProto>();
     const auxObjects = new WeakSet<object>();
@@ -467,7 +467,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
             if (activeInBoxSession.revealedJp >= jpChars.length) {
               stopAuxTypeTimer();
             }
-          }, AUX_CHAR_INTERVAL_MS);
+          }, getTypewriterIntervalMs(cfg.typewriterCps));
         }
       }
 

@@ -296,7 +296,7 @@ describe('Bilingual subtitle core & Pixi hook integration', () => {
   it('starts secondary JP small text at char 1 and reveals independently one-way without flicker', async () => {
     vi.useFakeTimers();
     try {
-      const bilingual = new BilingualStore({ initialConfig: { mode: 'in-box' } });
+      const bilingual = new BilingualStore({ initialConfig: { mode: 'in-box', typewriterCps: 10 } });
       bilingual.beginStory();
       bilingual.registerPair('もし何かあったら相談してくれ', '要是有什么问题随时找我商量');
 
@@ -365,11 +365,11 @@ describe('Bilingual subtitle core & Pixi hook integration', () => {
       dialog.updateText();
       expect(children[0].text).toBe(`${STORY_TAG_MARKER}も`);
 
-      vi.advanceTimersByTime(34 * 4);
+      vi.advanceTimersByTime(100 * 4);
       expect(children[0].text).toBe(`${STORY_TAG_MARKER}もし何かあ`);
 
       // Advance until JP completes naturally on its own
-      vi.advanceTimersByTime(34 * 20);
+      vi.advanceTimersByTime(100 * 20);
       expect(children[0].text).toBe(`${STORY_TAG_MARKER}もし何かあったら相談してくれ`);
 
       // Plan 4A passes animate=true when sentence begins typing
