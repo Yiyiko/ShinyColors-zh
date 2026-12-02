@@ -179,8 +179,25 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     // Bilingual runtime state for Plan 3 (in-box two-layer PixiJS) and Plan 4 (DOM overlays)
     const baseStateMap = new WeakMap<object, SavedBaseTextState>();
     const auxTextMap = new WeakMap<object, EzgTextProto>();
+    const auxObjects = new WeakSet<object>();
     let activeBilingual: { target: EzgTextProto; pair: BilingualPair } | null = null;
     let visWatchTimer: ReturnType<typeof setInterval> | null = null;
+    let inBilingualSync = false;
+    // Burst detector to avoid misidentifying dialogue Log list rows as active dialog box
+    let burstWindowStart = 0;
+    const burstTargets = new Set<object>();
+    const burstTexts = new Set<string>();
+    const isLogBurst = (target: object, pairZh: string): boolean => {
+      const now = Date.now();
+      if (now - burstWindowStart > 80) {
+        burstWindowStart = now;
+        burstTargets.clear();
+        burstTexts.clear();
+      }
+      burstTargets.add(target);
+      burstTexts.add(pairZh);
+      return burstTargets.size >= 3 && burstTexts.size >= 3;
+    };
 
     const ensureBaseState = (target: EzgTextProto): SavedBaseTextState => {
       let saved = baseStateMap.get(target);
@@ -321,6 +338,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
           });
           target.parent.addChild(aux);
           auxTextMap.set(target, aux);
+          auxObjects.add(aux);
         } catch {
           aux = undefined;
         }
@@ -351,12 +369,24 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     };
 
     const setMainTextImmediate = (target: EzgTextProto, text: string): void => {
-      if ('text' in target) {
-        target.text = text;
-      } else {
-        target._text = text;
-        target.updateText?.(false);
+      inBilingualSync = true;
+      try {
+        if ('text' in target) {
+          target.text = text;
+        } else {
+          target._text = text;
+          target.updateText?.(false);
+        }
+      } finally {
+        inBilingualSync = false;
       }
+    };
+
+    const sliceByRatio = (full: string, ratio: number): string => {
+      if (ratio >= 0.99) return full;
+      const chars = Array.from(full);
+      const count = Math.max(1, Math.min(chars.length, Math.ceil(chars.length * ratio)));
+      return chars.slice(0, count).join('');
     };
 
     // React immediately when user switches bilingual mode or drags sliders in panel
@@ -399,7 +429,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     if (typeof proto.typeText === 'function') {
       const origTypeText = proto.typeText;
       proto.typeText = function (this: EzgTextProto, text: unknown, ...rest: unknown[]) {
-        if (typeof text === 'string') {
+        if (typeof text === 'string' && !auxObjects.has(this)) {
           const isStoryTagged = text.startsWith(STORY_TAG_MARKER);
           let nextText = isStoryTagged ? text : matcher.translateTypeText(text);
 
@@ -414,7 +444,9 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
             const cfg = bilingual.getConfig();
             const pair = bilingual.lookup(nextText) ?? bilingual.lookup(text);
 
-            if (pair && cfg.mode !== 'off') {
+            if (pair) {
+              // Always track latest active dialogue target even when mode === 'off'
+              // so toggling bilingual mode mid-scene updates immediately.
               activeBilingual = { target: this, pair };
               if (cfg.mode === 'in-box') {
                 ctx.bilingualOverlay?.hide();
@@ -427,8 +459,11 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
                 restoreBaseStyle(this);
                 nextText = `${STORY_TAG_MARKER}${pair.jp}`;
                 ctx.bilingualOverlay?.showPair(pair);
+              } else {
+                restoreBaseStyle(this);
+                ctx.bilingualOverlay?.hide();
               }
-              startVisWatcher();
+              if (cfg.mode !== 'off') startVisWatcher();
             } else {
               restoreBaseStyle(this);
               if (activeBilingual?.target === this) {
@@ -451,10 +486,49 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     if (typeof proto.updateText === 'function') {
       const origUpdateText = proto.updateText;
       proto.updateText = function (this: EzgTextProto, respectDirty?: boolean) {
-        if (typeof this._text === 'string' && this._text.length > 0) {
-          const translated = matcher.translateStaticText(this._text);
-          if (translated !== this._text) {
-            this._text = translated;
+        if (!inBilingualSync && !auxObjects.has(this) && typeof this._text === 'string' && this._text.length > 0) {
+          const isStoryTagged = this._text.startsWith(STORY_TAG_MARKER);
+          const bilingual = ctx.bilingual;
+          let handledByBilingual = false;
+
+          if (bilingual) {
+            const hit = isStoryTagged
+              ? bilingual.lookupWithPrefix(this._text)
+              : this._text.trim().length >= 4
+                ? bilingual.lookupWithPrefix(this._text)
+                : null;
+            if (hit && !isLogBurst(this, hit.pair.zh)) {
+              handledByBilingual = true;
+              const { pair, ratio } = hit;
+              const cfg = bilingual.getConfig();
+              activeBilingual = { target: this, pair };
+
+              if (cfg.mode === 'in-box') {
+                ctx.bilingualOverlay?.hide();
+                const fullCnTagged = applyInBoxRender(this, pair, cfg);
+                const fullCn = fullCnTagged.slice(STORY_TAG_MARKER.length);
+                this._text = `${isStoryTagged ? STORY_TAG_MARKER : ''}${sliceByRatio(fullCn, ratio)}`;
+                startVisWatcher();
+              } else if (cfg.mode === 'float-jp') {
+                restoreBaseStyle(this);
+                ctx.bilingualOverlay?.showPair(pair);
+                startVisWatcher();
+              } else if (cfg.mode === 'bottom-cn') {
+                restoreBaseStyle(this);
+                this._text = `${isStoryTagged ? STORY_TAG_MARKER : ''}${sliceByRatio(pair.jp, ratio)}`;
+                ctx.bilingualOverlay?.showPair(pair);
+                startVisWatcher();
+              } else {
+                restoreBaseStyle(this);
+              }
+            }
+          }
+
+          if (!handledByBilingual && !isStoryTagged) {
+            const translated = matcher.translateStaticText(this._text);
+            if (translated !== this._text) {
+              this._text = translated;
+            }
           }
         }
         return origUpdateText.call(this, respectDirty);

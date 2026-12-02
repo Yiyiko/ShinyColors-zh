@@ -199,4 +199,96 @@ describe('Bilingual subtitle core & Pixi hook integration', () => {
     expect(mainText.text).toBe(`${STORY_TAG_MARKER}要是有什么问题随时找我商量`);
     expect(overlayCalls[overlayCalls.length - 1]).toBe('hide');
   });
+
+  it('tracks updateText-only story rendering while mode is off and activates immediately upon switching', async () => {
+    const bilingual = new BilingualStore({ initialConfig: { mode: 'off' } });
+    bilingual.beginStory();
+    bilingual.registerPair(
+      '毎月テーマを決めて講師を呼ぶ番組だから\n灯織がアシスタントをするのは4回になる',
+      '这节目每月定一个主题、请讲师来\n所以灯织要当助手的就是4次',
+      '制作人',
+    );
+
+    const mockOverlay = {
+      showPair: vi.fn(),
+      hide: vi.fn(),
+      syncPosition: vi.fn(),
+    } as unknown as BilingualOverlay;
+
+    const children: FakeUpdateOnlyText[] = [];
+    const parent = {
+      visible: true,
+      alpha: 1,
+      addChild: (c: FakeUpdateOnlyText) => {
+        children.push(c);
+        return c;
+      },
+    };
+
+    class FakeUpdateOnlyText {
+      _text = '';
+      text = '';
+      x = 104;
+      y = 660;
+      visible = true;
+      alpha = 1;
+      parent = parent;
+      style: Record<string, unknown>;
+
+      constructor(text = '', style: Record<string, unknown> = {}) {
+        this.text = text;
+        this._text = text;
+        this.style = { fontSize: 28, lineHeight: 38, ...style };
+      }
+
+      updateText(): void {
+        // simulated PIXI.Text.updateText
+      }
+    }
+
+    const fakeRepo = {
+      getCommonTextMap: async () => new Map<string, string>(),
+      getTypeTextMap: async () => new Map<string, string>(),
+      getIdolNameMap: async () => new Map<string, string>(),
+    };
+
+    const ctx = {
+      modules: { AOBA: { value: { Text: FakeUpdateOnlyText }, id: 1, source: 'test' } },
+      repo: fakeRepo,
+      diag: new DiagnosticsStore(),
+      editor: new StoryEditorStore(),
+      bilingual,
+      bilingualOverlay: mockOverlay,
+    } as unknown as HookContext;
+
+    await installTextHook(ctx);
+
+    const dialog = new FakeUpdateOnlyText();
+    // Simulate story dialog rendering via updateText while mode is still 'off' (prefix -> full line)
+    dialog._text = `${STORY_TAG_MARKER}这节目每月`;
+    dialog.updateText();
+    dialog._text = `${STORY_TAG_MARKER}这节目每月定一个主题、请讲师来\n所以灯织要当助手的就是4次`;
+    dialog.updateText();
+    expect(mockOverlay.showPair).not.toHaveBeenCalled();
+
+    // User opens bilingual panel mid-scene and selects Plan 4A (float-jp) -> must trigger immediately!
+    bilingual.updateConfig({ mode: 'float-jp' });
+    expect(mockOverlay.showPair).toHaveBeenCalledTimes(1);
+    expect(mockOverlay.showPair).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jp: '毎月テーマを決めて講師を呼ぶ番組だから\n灯織がアシスタントをするのは4回になる',
+      }),
+    );
+
+    // Switch to Plan 3 (in-box) -> sibling JP text created & shown immediately!
+    bilingual.updateConfig({ mode: 'in-box' });
+    expect(children).toHaveLength(1);
+    expect(children[0].visible).toBe(true);
+    expect(children[0].text).toContain('毎月テーマを決めて');
+
+    // Switch to Plan 4B (bottom-cn) -> main dialog switches to JP & overlay updated
+    bilingual.updateConfig({ mode: 'bottom-cn' });
+    expect(dialog.text).toContain('毎月テーマを決めて');
+    expect(mockOverlay.showPair).toHaveBeenCalledTimes(2);
+  });
 });

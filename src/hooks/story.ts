@@ -128,6 +128,7 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
       ]);
 
       ctx.editor.recordLoadedStory(logicalPath, items, Boolean(story));
+      ctx.bilingual?.beginStory();
 
       const stats = applyStoryTranslation(items, {
         story,

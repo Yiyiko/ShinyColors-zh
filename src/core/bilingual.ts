@@ -141,6 +141,7 @@ export class BilingualStore {
   private byJp = new Map<string, BilingualPair>();
   private byCompactZh = new Map<string, BilingualPair>();
   private byCompactJp = new Map<string, BilingualPair>();
+  private currentStoryPairs: Array<{ pair: BilingualPair; compactZh: string; compactJp: string }> = [];
   private readonly maxEntries: number;
 
   constructor(options: { initialConfig?: Partial<BilingualConfig>; maxEntries?: number } = {}) {
@@ -148,6 +149,10 @@ export class BilingualStore {
       ? sanitizeBilingualConfig(options.initialConfig)
       : loadBilingualConfig();
     this.maxEntries = options.maxEntries ?? 2400;
+  }
+
+  beginStory(): void {
+    this.currentStoryPairs = [];
   }
 
   getConfig(): BilingualConfig {
@@ -191,6 +196,12 @@ export class BilingualStore {
     const cJp = compactKey(jp);
     if (cZh) this.byCompactZh.set(cZh, pair);
     if (cJp) this.byCompactJp.set(cJp, pair);
+    if (cZh && cJp) {
+      this.currentStoryPairs.push({ pair, compactZh: cZh, compactJp: cJp });
+      if (this.currentStoryPairs.length > 400) {
+        this.currentStoryPairs.shift();
+      }
+    }
 
     this.pruneIfNeeded();
   }
@@ -208,6 +219,52 @@ export class BilingualStore {
     return this.byCompactZh.get(compact) ?? this.byCompactJp.get(compact) ?? null;
   }
 
+  /**
+   * Resolves either an exact dialogue line or an in-progress typewriter prefix
+   * from the currently loaded story so bilingual overlays react immediately.
+   */
+  lookupWithPrefix(
+    rawText: string,
+  ): { pair: BilingualPair; isExact: boolean; ratio: number } | null {
+    if (typeof rawText !== 'string' || !rawText.trim()) return null;
+    const exact = this.lookup(rawText);
+    if (exact) return { pair: exact, isExact: true, ratio: 1 };
+
+    const norm = normalizeLookupText(stripLeadingMarker(rawText));
+    const compact = compactKey(norm);
+    if (compact.length < 2 || this.currentStoryPairs.length === 0) return null;
+
+    let zhMatch: { pair: BilingualPair; compactZh: string; compactJp: string } | null = null;
+    let zhMatches = 0;
+    for (const entry of this.currentStoryPairs) {
+      if (entry.compactZh.startsWith(compact)) {
+        zhMatch = entry;
+        zhMatches += 1;
+        if (zhMatches > 1 && compact.length < 5) break;
+      }
+    }
+    if (zhMatch && (zhMatches === 1 || compact.length >= 5)) {
+      const ratio = Math.min(1, compact.length / Math.max(1, zhMatch.compactZh.length));
+      return { pair: zhMatch.pair, isExact: false, ratio };
+    }
+
+    let jpMatch: { pair: BilingualPair; compactZh: string; compactJp: string } | null = null;
+    let jpMatches = 0;
+    for (const entry of this.currentStoryPairs) {
+      if (entry.compactJp.startsWith(compact)) {
+        jpMatch = entry;
+        jpMatches += 1;
+        if (jpMatches > 1 && compact.length < 5) break;
+      }
+    }
+    if (jpMatch && (jpMatches === 1 || compact.length >= 5)) {
+      const ratio = Math.min(1, compact.length / Math.max(1, jpMatch.compactJp.length));
+      return { pair: jpMatch.pair, isExact: false, ratio };
+    }
+
+    return null;
+  }
+
   size(): number {
     return this.byZh.size;
   }
@@ -217,6 +274,7 @@ export class BilingualStore {
     this.byJp.clear();
     this.byCompactZh.clear();
     this.byCompactJp.clear();
+    this.currentStoryPairs = [];
   }
 
   private pruneIfNeeded(): void {
