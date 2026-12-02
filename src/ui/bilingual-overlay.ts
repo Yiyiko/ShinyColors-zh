@@ -24,16 +24,18 @@ function findPrimaryGameCanvas(): HTMLCanvasElement | null {
   return best;
 }
 
-function formatProgressiveHtml(fullText: string, ratio: number): string {
-  if (ratio >= 0.995) {
+function formatProgressiveHtml(fullText: string, revealedCount: number): string {
+  const chars = Array.from(fullText);
+  if (revealedCount >= chars.length) {
     return escapeHtml(fullText).replace(/\n/g, '<br/>');
   }
-  const chars = Array.from(fullText);
-  const revealedCount = Math.max(0, Math.min(chars.length, Math.ceil(chars.length * ratio)));
-  const revealed = escapeHtml(chars.slice(0, revealedCount).join('')).replace(/\n/g, '<br/>');
-  const hidden = escapeHtml(chars.slice(revealedCount).join('')).replace(/\n/g, '<br/>');
+  const count = Math.max(0, Math.min(chars.length, revealedCount));
+  const revealed = escapeHtml(chars.slice(0, count).join('')).replace(/\n/g, '<br/>');
+  const hidden = escapeHtml(chars.slice(count).join('')).replace(/\n/g, '<br/>');
   return hidden ? `${revealed}<span style="visibility:hidden">${hidden}</span>` : revealed;
 }
+
+const OVERLAY_CHAR_INTERVAL_MS = 32;
 
 /**
  * Independent Shadow DOM subtitle layer powering:
@@ -47,7 +49,8 @@ export class BilingualOverlay {
   private textEl: HTMLDivElement | null = null;
   private renderedMode: string | null = null;
   private currentPair: BilingualPair | null = null;
-  private currentRatio = 1;
+  private revealedCount = Number.MAX_SAFE_INTEGER;
+  private typeTimer: ReturnType<typeof setInterval> | null = null;
   private dismissedForCurrent = false;
   private visible = false;
   private unsubscribe: (() => void) | null = null;
@@ -58,42 +61,82 @@ export class BilingualOverlay {
     this.unsubscribe = this.store.subscribe(() => {
       this.dismissedForCurrent = false;
       this.renderedMode = null;
+      this.stopTypeTimer();
+      this.revealedCount = Number.MAX_SAFE_INTEGER;
       this.render();
     });
   }
 
-  showPair(pair: BilingualPair, ratio = 1): void {
-    const clampedRatio = Math.max(0, Math.min(1, ratio));
+  private stopTypeTimer(): void {
+    if (this.typeTimer) {
+      clearInterval(this.typeTimer);
+      this.typeTimer = null;
+    }
+  }
+
+  /**
+   * Displays a bilingual pair in the DOM overlay.
+   * When `animate` is true on a new pair, starts an independent smooth one-way typewriter
+   * from character 1 (never re-triggering or flickering on subsequent frames of the same pair).
+   */
+  showPair(pair: BilingualPair, animate = false): void {
     const same =
       this.currentPair &&
       this.currentPair.jp === pair.jp &&
       this.currentPair.zh === pair.zh;
-    this.currentPair = pair;
-    this.currentRatio = clampedRatio;
-    if (!same) {
-      this.dismissedForCurrent = false;
-    }
-    this.visible = true;
 
-    const cfg = this.store.getConfig();
-    if (
-      same &&
-      !this.dismissedForCurrent &&
-      this.renderedMode === cfg.mode &&
-      this.textEl &&
-      this.host &&
-      this.host.style.display === 'block'
-    ) {
-      // Fast in-place text update during typewriter frames (zero DOM flicker, stable box size)
-      const fullText = cfg.mode === 'float-jp' ? pair.jp : pair.zh;
-      this.textEl.innerHTML = formatProgressiveHtml(fullText, clampedRatio);
+    if (same && this.visible) {
+      // Same sentence still active: if caller requests instant completion (e.g. skip), finish cleanly
+      if (!animate && this.typeTimer) {
+        this.finishTyping();
+      }
       return;
     }
 
-    this.render();
+    this.stopTypeTimer();
+    this.currentPair = pair;
+    this.dismissedForCurrent = false;
+    this.visible = true;
+
+    const cfg = this.store.getConfig();
+    const fullText = cfg.mode === 'float-jp' ? pair.jp : pair.zh;
+    const totalChars = Array.from(fullText).length;
+
+    if (animate && totalChars > 1 && typeof setInterval !== 'undefined') {
+      this.revealedCount = 1;
+      this.render();
+      this.typeTimer = setInterval(() => {
+        if (!this.visible || this.dismissedForCurrent || !this.currentPair) {
+          this.stopTypeTimer();
+          return;
+        }
+        this.revealedCount += 1;
+        if (this.textEl) {
+          this.textEl.innerHTML = formatProgressiveHtml(fullText, this.revealedCount);
+        }
+        if (this.revealedCount >= totalChars) {
+          this.stopTypeTimer();
+        }
+      }, OVERLAY_CHAR_INTERVAL_MS);
+    } else {
+      this.revealedCount = Number.MAX_SAFE_INTEGER;
+      this.render();
+    }
+  }
+
+  finishTyping(): void {
+    this.stopTypeTimer();
+    if (!this.currentPair) return;
+    this.revealedCount = Number.MAX_SAFE_INTEGER;
+    const cfg = this.store.getConfig();
+    const fullText = cfg.mode === 'float-jp' ? this.currentPair.jp : this.currentPair.zh;
+    if (this.textEl) {
+      this.textEl.innerHTML = formatProgressiveHtml(fullText, this.revealedCount);
+    }
   }
 
   hide(): void {
+    this.stopTypeTimer();
     this.visible = false;
     if (this.host) {
       this.host.style.display = 'none';
@@ -112,6 +155,7 @@ export class BilingualOverlay {
   }
 
   destroy(): void {
+    this.stopTypeTimer();
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.resizeHandler && typeof window !== 'undefined') {
@@ -172,7 +216,7 @@ export class BilingualOverlay {
     const pair = this.currentPair;
 
     if (cfg.mode === 'float-jp') {
-      const jpHtml = formatProgressiveHtml(pair.jp, this.currentRatio);
+      const jpHtml = formatProgressiveHtml(pair.jp, this.revealedCount);
       this.shadow.innerHTML = `
         <style>
           .wrap {
@@ -263,7 +307,7 @@ export class BilingualOverlay {
         }, 1200);
       });
     } else {
-      const cnHtml = formatProgressiveHtml(pair.zh, this.currentRatio);
+      const cnHtml = formatProgressiveHtml(pair.zh, this.revealedCount);
       this.shadow.innerHTML = `
         <style>
           .wrap {
