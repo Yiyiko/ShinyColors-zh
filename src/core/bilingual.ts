@@ -142,6 +142,7 @@ export class BilingualStore {
   private byCompactZh = new Map<string, BilingualPair>();
   private byCompactJp = new Map<string, BilingualPair>();
   private currentStoryPairs: Array<{ pair: BilingualPair; compactZh: string; compactJp: string }> = [];
+  private lastStoryCursor = -1;
   private readonly maxEntries: number;
 
   constructor(options: { initialConfig?: Partial<BilingualConfig>; maxEntries?: number } = {}) {
@@ -153,6 +154,7 @@ export class BilingualStore {
 
   beginStory(): void {
     this.currentStoryPairs = [];
+    this.lastStoryCursor = -1;
   }
 
   getConfig(): BilingualConfig {
@@ -221,18 +223,40 @@ export class BilingualStore {
 
   /**
    * Resolves either an exact dialogue line or an in-progress typewriter prefix
-   * from the currently loaded story so bilingual overlays react immediately.
+   * from the currently loaded story so bilingual overlays react from the very first character.
    */
   lookupWithPrefix(
     rawText: string,
   ): { pair: BilingualPair; isExact: boolean; ratio: number } | null {
     if (typeof rawText !== 'string' || !rawText.trim()) return null;
-    const exact = this.lookup(rawText);
-    if (exact) return { pair: exact, isExact: true, ratio: 1 };
-
     const norm = normalizeLookupText(stripLeadingMarker(rawText));
     const compact = compactKey(norm);
-    if (compact.length < 2 || this.currentStoryPairs.length === 0) return null;
+
+    const exact = this.lookup(rawText);
+    if (exact) {
+      // Advance sequential cursor when an exact match belongs to currentStoryPairs
+      const idx = this.currentStoryPairs.findIndex((e) => e.pair === exact);
+      if (idx >= 0) this.lastStoryCursor = idx;
+      return { pair: exact, isExact: true, ratio: 1 };
+    }
+
+    if (compact.length < 1 || this.currentStoryPairs.length === 0) return null;
+
+    // Fast path for the very first character(s): check the immediate next sequential line first
+    const nextIdx = this.lastStoryCursor + 1;
+    if (nextIdx >= 0 && nextIdx < this.currentStoryPairs.length) {
+      const nextEntry = this.currentStoryPairs[nextIdx];
+      if (nextEntry.compactZh.startsWith(compact)) {
+        const ratio = Math.min(1, compact.length / Math.max(1, nextEntry.compactZh.length));
+        return { pair: nextEntry.pair, isExact: false, ratio };
+      }
+      if (nextEntry.compactJp.startsWith(compact)) {
+        const ratio = Math.min(1, compact.length / Math.max(1, nextEntry.compactJp.length));
+        return { pair: nextEntry.pair, isExact: false, ratio };
+      }
+    }
+
+    if (compact.length < 2) return null;
 
     let zhMatch: { pair: BilingualPair; compactZh: string; compactJp: string } | null = null;
     let zhMatches = 0;
@@ -275,6 +299,7 @@ export class BilingualStore {
     this.byCompactZh.clear();
     this.byCompactJp.clear();
     this.currentStoryPairs = [];
+    this.lastStoryCursor = -1;
   }
 
   private pruneIfNeeded(): void {

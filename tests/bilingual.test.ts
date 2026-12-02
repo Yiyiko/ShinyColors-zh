@@ -291,4 +291,95 @@ describe('Bilingual subtitle core & Pixi hook integration', () => {
     expect(dialog.text).toContain('毎月テーマを決めて');
     expect(mockOverlay.showPair).toHaveBeenCalledTimes(2);
   });
+
+  it('reveals secondary JP small text and DOM overlay progressively character-by-character in sync with main text', async () => {
+    const bilingual = new BilingualStore({ initialConfig: { mode: 'in-box' } });
+    bilingual.beginStory();
+    bilingual.registerPair('もし何かあったら相談してくれ', '要是有什么问题随时找我商量');
+
+    const overlayRatios: number[] = [];
+    const mockOverlay = {
+      showPair: vi.fn((_p, ratio = 1) => overlayRatios.push(ratio)),
+      hide: vi.fn(),
+      syncPosition: vi.fn(),
+    } as unknown as BilingualOverlay;
+
+    const children: FakeTypewriterText[] = [];
+    const parent = {
+      visible: true,
+      alpha: 1,
+      addChild: (c: FakeTypewriterText) => {
+        children.push(c);
+        return c;
+      },
+    };
+
+    class FakeTypewriterText {
+      _text = '';
+      text = '';
+      x = 104;
+      y = 660;
+      visible = true;
+      alpha = 1;
+      parent = parent;
+      style: Record<string, unknown> = { fontSize: 28, lineHeight: 38 };
+
+      constructor(text = '', style: Record<string, unknown> = {}) {
+        this.text = text;
+        this._text = text;
+        this.style = { fontSize: 28, lineHeight: 38, ...style };
+      }
+
+      updateText(): void {
+        // noop
+      }
+    }
+
+    const ctx = {
+      modules: { AOBA: { value: { Text: FakeTypewriterText }, id: 1, source: 'test' } },
+      repo: {
+        getCommonTextMap: async () => new Map<string, string>(),
+        getTypeTextMap: async () => new Map<string, string>(),
+        getIdolNameMap: async () => new Map<string, string>(),
+      },
+      diag: new DiagnosticsStore(),
+      editor: new StoryEditorStore(),
+      bilingual,
+      bilingualOverlay: mockOverlay,
+    } as unknown as HookContext;
+
+    await installTextHook(ctx);
+    const dialog = new FakeTypewriterText();
+
+    // Frame 1: very first character revealed -> sequential cursor matches immediately!
+    dialog._text = `${STORY_TAG_MARKER}要`;
+    dialog.updateText();
+    expect(children).toHaveLength(1);
+    const jpFrame1 = children[0].text.slice(STORY_TAG_MARKER.length);
+    expect(jpFrame1.length).toBeGreaterThanOrEqual(1);
+    expect(jpFrame1.length).toBeLessThan(5);
+
+    // Frame 2: halfway through Chinese -> JP small text reveals ~halfway
+    dialog._text = `${STORY_TAG_MARKER}要是有什么问`;
+    dialog.updateText();
+    const jpFrame2 = children[0].text.slice(STORY_TAG_MARKER.length);
+    expect(jpFrame2.length).toBeGreaterThan(jpFrame1.length);
+    expect(jpFrame2.length).toBeLessThan('もし何かあったら相談してくれ'.length);
+
+    // Frame 3: full Chinese -> full JP
+    dialog._text = `${STORY_TAG_MARKER}要是有什么问题随时找我商量`;
+    dialog.updateText();
+    expect(children[0].text).toBe(`${STORY_TAG_MARKER}もし何かあったら相談してくれ`);
+
+    // Verify Plan 4A also passes progressive ratios to overlay
+    bilingual.updateConfig({ mode: 'float-jp' });
+    overlayRatios.length = 0;
+    dialog._text = `${STORY_TAG_MARKER}要是`;
+    dialog.updateText();
+    dialog._text = `${STORY_TAG_MARKER}要是有什么问题随时找我商量`;
+    dialog.updateText();
+    expect(overlayRatios).toHaveLength(2);
+    expect(overlayRatios[0]).toBeLessThan(0.3);
+    expect(overlayRatios[1]).toBe(1);
+  });
 });

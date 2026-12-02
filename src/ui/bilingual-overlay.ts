@@ -24,6 +24,17 @@ function findPrimaryGameCanvas(): HTMLCanvasElement | null {
   return best;
 }
 
+function formatProgressiveHtml(fullText: string, ratio: number): string {
+  if (ratio >= 0.995) {
+    return escapeHtml(fullText).replace(/\n/g, '<br/>');
+  }
+  const chars = Array.from(fullText);
+  const revealedCount = Math.max(0, Math.min(chars.length, Math.ceil(chars.length * ratio)));
+  const revealed = escapeHtml(chars.slice(0, revealedCount).join('')).replace(/\n/g, '<br/>');
+  const hidden = escapeHtml(chars.slice(revealedCount).join('')).replace(/\n/g, '<br/>');
+  return hidden ? `${revealed}<span style="visibility:hidden">${hidden}</span>` : revealed;
+}
+
 /**
  * Independent Shadow DOM subtitle layer powering:
  * - Plan 4A (`float-jp`): docked frosted-glass Japanese bar above the white dialog box (selectable & copyable)
@@ -33,7 +44,10 @@ export class BilingualOverlay {
   private host: HTMLDivElement | null = null;
   private shadow: ShadowRoot | null = null;
   private barEl: HTMLDivElement | null = null;
+  private textEl: HTMLDivElement | null = null;
+  private renderedMode: string | null = null;
   private currentPair: BilingualPair | null = null;
+  private currentRatio = 1;
   private dismissedForCurrent = false;
   private visible = false;
   private unsubscribe: (() => void) | null = null;
@@ -43,20 +57,39 @@ export class BilingualOverlay {
   constructor(private readonly store: BilingualStore) {
     this.unsubscribe = this.store.subscribe(() => {
       this.dismissedForCurrent = false;
+      this.renderedMode = null;
       this.render();
     });
   }
 
-  showPair(pair: BilingualPair): void {
+  showPair(pair: BilingualPair, ratio = 1): void {
+    const clampedRatio = Math.max(0, Math.min(1, ratio));
     const same =
       this.currentPair &&
       this.currentPair.jp === pair.jp &&
       this.currentPair.zh === pair.zh;
     this.currentPair = pair;
+    this.currentRatio = clampedRatio;
     if (!same) {
       this.dismissedForCurrent = false;
     }
     this.visible = true;
+
+    const cfg = this.store.getConfig();
+    if (
+      same &&
+      !this.dismissedForCurrent &&
+      this.renderedMode === cfg.mode &&
+      this.textEl &&
+      this.host &&
+      this.host.style.display === 'block'
+    ) {
+      // Fast in-place text update during typewriter frames (zero DOM flicker, stable box size)
+      const fullText = cfg.mode === 'float-jp' ? pair.jp : pair.zh;
+      this.textEl.innerHTML = formatProgressiveHtml(fullText, clampedRatio);
+      return;
+    }
+
     this.render();
   }
 
@@ -139,7 +172,7 @@ export class BilingualOverlay {
     const pair = this.currentPair;
 
     if (cfg.mode === 'float-jp') {
-      const jpHtml = escapeHtml(pair.jp).replace(/\n/g, '<br/>');
+      const jpHtml = formatProgressiveHtml(pair.jp, this.currentRatio);
       this.shadow.innerHTML = `
         <style>
           .wrap {
@@ -211,7 +244,7 @@ export class BilingualOverlay {
         </style>
         <div class="wrap" id="sczh-bar">
           <span class="badge">JP</span>
-          <div class="text" lang="ja">${jpHtml}</div>
+          <div class="text" id="sczh-text" lang="ja">${jpHtml}</div>
           <div class="actions">
             ${cfg.showCopyButton ? '<button class="btn" id="sczh-copy" type="button" title="复制日文原文">复制</button>' : ''}
             <button class="btn btn-x" id="sczh-dismiss" type="button" title="暂时隐藏本句">×</button>
@@ -230,7 +263,7 @@ export class BilingualOverlay {
         }, 1200);
       });
     } else {
-      const cnHtml = escapeHtml(pair.zh).replace(/\n/g, '<br/>');
+      const cnHtml = formatProgressiveHtml(pair.zh, this.currentRatio);
       this.shadow.innerHTML = `
         <style>
           .wrap {
@@ -282,13 +315,15 @@ export class BilingualOverlay {
           .btn-x:hover { color: #f8fafc; background: rgba(255, 255, 255, 0.12); }
         </style>
         <div class="wrap" id="sczh-bar">
-          <div class="text" lang="zh-CN">${cnHtml}</div>
+          <div class="text" id="sczh-text" lang="zh-CN">${cnHtml}</div>
           <button class="btn-x" id="sczh-dismiss" type="button" title="暂时隐藏本句">×</button>
         </div>
       `;
     }
 
     this.barEl = this.shadow.getElementById('sczh-bar') as HTMLDivElement | null;
+    this.textEl = this.shadow.getElementById('sczh-text') as HTMLDivElement | null;
+    this.renderedMode = cfg.mode;
     this.shadow.getElementById('sczh-dismiss')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.dismissedForCurrent = true;

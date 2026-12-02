@@ -293,10 +293,19 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
       }, 120);
     };
 
+    const sliceByRatio = (full: string, ratio: number): string => {
+      if (ratio >= 0.995) return full;
+      if (ratio <= 0) return '';
+      const chars = Array.from(full);
+      const count = Math.max(1, Math.min(chars.length, Math.ceil(chars.length * ratio)));
+      return chars.slice(0, count).join('');
+    };
+
     const applyInBoxRender = (
       target: EzgTextProto,
       pair: BilingualPair,
       cfg: BilingualConfig,
+      ratio = 1,
     ): string => {
       const base = ensureBaseState(target);
       const fontFamily = getFontFamilyString(target.style?.fontFamily);
@@ -355,7 +364,8 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
         if (target.anchor && aux.anchor && typeof aux.anchor.set === 'function') {
           aux.anchor.set(target.anchor.x ?? 0, target.anchor.y ?? 0);
         }
-        const taggedJp = `${STORY_TAG_MARKER}${layout.jpText}`;
+        const jpSlice = sliceByRatio(layout.jpText, ratio);
+        const taggedJp = `${STORY_TAG_MARKER}${jpSlice}`;
         if ('text' in aux) {
           aux.text = taggedJp;
         } else {
@@ -380,13 +390,6 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
       } finally {
         inBilingualSync = false;
       }
-    };
-
-    const sliceByRatio = (full: string, ratio: number): string => {
-      if (ratio >= 0.99) return full;
-      const chars = Array.from(full);
-      const count = Math.max(1, Math.min(chars.length, Math.ceil(chars.length * ratio)));
-      return chars.slice(0, count).join('');
     };
 
     // React immediately when user switches bilingual mode or drags sliders in panel
@@ -440,6 +443,8 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
           }
 
           const bilingual = ctx.bilingual;
+          let activePairForType: BilingualPair | null = null;
+          let activeCfgForType: BilingualConfig | null = null;
           if (bilingual) {
             const cfg = bilingual.getConfig();
             const pair = bilingual.lookup(nextText) ?? bilingual.lookup(text);
@@ -448,17 +453,17 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
               // Always track latest active dialogue target even when mode === 'off'
               // so toggling bilingual mode mid-scene updates immediately.
               activeBilingual = { target: this, pair };
+              activePairForType = pair;
+              activeCfgForType = cfg;
               if (cfg.mode === 'in-box') {
                 ctx.bilingualOverlay?.hide();
-                nextText = applyInBoxRender(this, pair, cfg);
+                nextText = applyInBoxRender(this, pair, cfg, 0);
               } else if (cfg.mode === 'float-jp') {
                 restoreBaseStyle(this);
                 nextText = `${STORY_TAG_MARKER}${pair.zh}`;
-                ctx.bilingualOverlay?.showPair(pair);
               } else if (cfg.mode === 'bottom-cn') {
                 restoreBaseStyle(this);
                 nextText = `${STORY_TAG_MARKER}${pair.jp}`;
-                ctx.bilingualOverlay?.showPair(pair);
               } else {
                 restoreBaseStyle(this);
                 ctx.bilingualOverlay?.hide();
@@ -476,7 +481,29 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
             }
           }
 
-          return origTypeText.call(this, nextText, ...rest);
+          const result = origTypeText.call(this, nextText, ...rest);
+
+          if (activePairForType && activeCfgForType && activeCfgForType.mode !== 'off') {
+            // Match secondary text reveal progress to the engine's actual post-typeText buffer:
+            // real typewriter clears `_text` to "" (ratio=0 -> zero flash), while direct writers keep full text (ratio=1).
+            const curRaw = typeof this._text === 'string' ? this._text : typeof this.text === 'string' ? this.text : '';
+            const curClean = curRaw.startsWith(STORY_TAG_MARKER)
+              ? curRaw.slice(STORY_TAG_MARKER.length)
+              : curRaw;
+            const fullClean = nextText.startsWith(STORY_TAG_MARKER)
+              ? nextText.slice(STORY_TAG_MARKER.length)
+              : nextText;
+            const initRatio =
+              fullClean.length > 0 ? Math.min(1, curClean.length / fullClean.length) : 1;
+
+            if (activeCfgForType.mode === 'in-box') {
+              applyInBoxRender(this, activePairForType, activeCfgForType, initRatio);
+            } else if (activeCfgForType.mode === 'float-jp' || activeCfgForType.mode === 'bottom-cn') {
+              ctx.bilingualOverlay?.showPair(activePairForType, initRatio);
+            }
+          }
+
+          return result;
         }
         return origTypeText.call(this, text, ...rest);
       };
@@ -505,18 +532,18 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
 
               if (cfg.mode === 'in-box') {
                 ctx.bilingualOverlay?.hide();
-                const fullCnTagged = applyInBoxRender(this, pair, cfg);
+                const fullCnTagged = applyInBoxRender(this, pair, cfg, ratio);
                 const fullCn = fullCnTagged.slice(STORY_TAG_MARKER.length);
                 this._text = `${isStoryTagged ? STORY_TAG_MARKER : ''}${sliceByRatio(fullCn, ratio)}`;
                 startVisWatcher();
               } else if (cfg.mode === 'float-jp') {
                 restoreBaseStyle(this);
-                ctx.bilingualOverlay?.showPair(pair);
+                ctx.bilingualOverlay?.showPair(pair, ratio);
                 startVisWatcher();
               } else if (cfg.mode === 'bottom-cn') {
                 restoreBaseStyle(this);
                 this._text = `${isStoryTagged ? STORY_TAG_MARKER : ''}${sliceByRatio(pair.jp, ratio)}`;
-                ctx.bilingualOverlay?.showPair(pair);
+                ctx.bilingualOverlay?.showPair(pair, ratio);
                 startVisWatcher();
               } else {
                 restoreBaseStyle(this);
