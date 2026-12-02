@@ -1,4 +1,5 @@
 import { installEzgCapture, installRequireCapture } from './boot';
+import { BilingualStore } from './core';
 import { DataRepository } from './data';
 import { StoryEditorStore } from './dev';
 import {
@@ -13,6 +14,8 @@ import { locateAllModules } from './locator';
 import { APP_NAME, APP_VERSION } from './meta';
 import { RuntimeTranslator } from './translate';
 import {
+  BilingualOverlay,
+  BilingualSettingsPanel,
   DiagnosticsPanel,
   DiagnosticsStore,
   registerUserscriptMenus,
@@ -52,6 +55,9 @@ async function bootstrap(): Promise<void> {
   const diag = new DiagnosticsStore();
   const editor = new StoryEditorStore();
   const translator = new RuntimeTranslator();
+  const bilingual = new BilingualStore();
+  const bilingualOverlay = new BilingualOverlay(bilingual);
+  const bilingualPanel = new BilingualSettingsPanel(bilingual);
   const mtPanel = new TranslateSettingsPanel(translator);
   diag.setEnabled(enabled);
 
@@ -62,6 +68,7 @@ async function bootstrap(): Promise<void> {
       diag.setEnabled(next);
     },
     onOpenMtSettings: () => mtPanel.toggle(),
+    onOpenBilingualSettings: () => bilingualPanel.toggle(),
     getUntranslatedVoicesCsv: () => ({
       count: editor.getUntranslatedVoiceCount(),
       csv: editor.exportUntranslatedVoicesCsv(),
@@ -71,6 +78,7 @@ async function bootstrap(): Promise<void> {
   registerUserscriptMenus({
     panel,
     mtPanel,
+    bilingualPanel,
     editor,
     onToggleEnabled: () => {
       const next = toggleEnabledFlag();
@@ -135,7 +143,7 @@ async function bootstrap(): Promise<void> {
   });
   diag.setModules(modules);
 
-  const hookCtx = { modules, repo, diag, editor, translator };
+  const hookCtx = { modules, repo, diag, editor, translator, bilingual, bilingualOverlay };
 
   // Install remaining feature hooks concurrently; each isolates its own errors
   installStoryHook(hookCtx);

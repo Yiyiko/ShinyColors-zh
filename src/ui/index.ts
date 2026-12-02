@@ -1,3 +1,5 @@
+export { BilingualOverlay } from './bilingual-overlay';
+export { BilingualSettingsPanel } from './bilingual-panel';
 export {
   DiagnosticsPanel,
   DiagnosticsStore,

@@ -27,6 +27,8 @@ export interface StoryMatchOptions {
   nameMap?: ReadonlyMap<string, string> | null;
   /** Optional prefix marker (e.g. `\u200c`) to prevent PIXI static text hook from re-translating story lines */
   tagMarker?: string;
+  /** Optional callback receiving each matched (originalJp, translatedZh, speaker) pair for bilingual display */
+  onLineMatched?: (jp: string, zh: string, speaker?: string) => void;
 }
 
 function translateSingleSpeakerToken(
@@ -76,7 +78,7 @@ export function applyStoryTranslation(
   items: StoryItem[],
   options: StoryMatchOptions,
 ): StoryMatchStats {
-  const { story, commMap, nameMap, tagMarker = '' } = options;
+  const { story, commMap, nameMap, tagMarker = '', onLineMatched } = options;
   const nextId = createUniqueStoryIdGenerator();
   const textCounts = new Map<string, number>();
 
@@ -95,10 +97,19 @@ export function applyStoryTranslation(
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
 
+    if (typeof item.speaker === 'string' && item.speaker.trim() && nameMap) {
+      const nextSpeaker = translateSpeaker(item.speaker, nameMap);
+      if (nextSpeaker !== item.speaker) {
+        item.speaker = nextSpeaker;
+        stats.matchedSpeakers += 1;
+      }
+    }
+
     if (typeof item.text === 'string' && item.text.trim()) {
       stats.totalLines += 1;
+      const originalJp = item.text;
       const uid = nextId(item.id !== undefined ? String(item.id) : undefined);
-      const norm = normalizeLookupText(item.text);
+      const norm = normalizeLookupText(originalJp);
       const occ = textCounts.get(norm) ?? 0;
       textCounts.set(norm, occ + 1);
 
@@ -118,6 +129,7 @@ export function applyStoryTranslation(
       }
 
       if (translated) {
+        onLineMatched?.(originalJp, translated, typeof item.speaker === 'string' ? item.speaker : undefined);
         item.text = tagMarker ? `${tagMarker}${translated}` : translated;
         stats.matchedLines += 1;
       }
@@ -131,14 +143,6 @@ export function applyStoryTranslation(
       if (transSel) {
         item.select = transSel;
         stats.matchedSelects += 1;
-      }
-    }
-
-    if (typeof item.speaker === 'string' && item.speaker.trim() && nameMap) {
-      const nextSpeaker = translateSpeaker(item.speaker, nameMap);
-      if (nextSpeaker !== item.speaker) {
-        item.speaker = nextSpeaker;
-        stats.matchedSpeakers += 1;
       }
     }
   }

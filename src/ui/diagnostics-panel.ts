@@ -190,6 +190,7 @@ export class DiagnosticsPanel {
       onClearCache?: () => Promise<void> | void;
       onToggleEnabled?: () => void;
       onOpenMtSettings?: () => void;
+      onOpenBilingualSettings?: () => void;
       getUntranslatedVoicesCsv?: () => { count: number; csv: string | null };
     },
   ) {}
@@ -304,6 +305,7 @@ export class DiagnosticsPanel {
         <div class="hdr">
           <div class="title">${APP_NAME} v${s.version} 诊断面板</div>
           <div class="btns">
+            <button id="btn-bilingual">双语字幕</button>
             <button id="btn-mt">机翻设置</button>
             <button id="btn-copy">复制报告</button>
             <button id="btn-voices">复制未翻语音(${voiceInfo.count})</button>
@@ -329,6 +331,9 @@ export class DiagnosticsPanel {
     `;
 
     this.shadow.getElementById('btn-close')?.addEventListener('click', () => this.hide());
+    this.shadow.getElementById('btn-bilingual')?.addEventListener('click', () => {
+      this.actions?.onOpenBilingualSettings?.();
+    });
     this.shadow.getElementById('btn-mt')?.addEventListener('click', () => {
       this.actions?.onOpenMtSettings?.();
     });

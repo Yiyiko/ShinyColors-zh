@@ -1,20 +1,156 @@
-import { PixiTextMatcher } from '../core/text-matcher';
+import {
+  type BilingualConfig,
+  type BilingualPair,
+  computeInBoxLayout,
+  estimateTextWidth,
+} from '../core/bilingual';
+import { PixiTextMatcher, STORY_TAG_MARKER } from '../core/text-matcher';
 import type { HookContext, HookInstallResult } from './types';
 
-interface EzgTextProto {
+interface EzgTextStyleLike {
+  fontSize?: number | string;
+  lineHeight?: number;
+  fontFamily?: string | string[];
+  fill?: unknown;
+  align?: string;
+  wordWrap?: boolean;
+  wordWrapWidth?: number;
+  [key: string]: unknown;
+}
+
+interface EzgContainerLike {
+  visible?: boolean;
+  worldVisible?: boolean;
+  alpha?: number;
+  destroyed?: boolean;
+  parent?: EzgContainerLike | null;
+  addChild?: (child: unknown) => unknown;
+  removeChild?: (child: unknown) => unknown;
+}
+
+interface EzgTextProto extends EzgContainerLike {
   typeText?: (text: unknown, ...rest: unknown[]) => unknown;
   updateText?: (respectDirty?: boolean) => unknown;
   _text?: string;
+  text?: string;
+  x?: number;
+  y?: number;
+  position?: { x: number; y: number };
+  anchor?: { x?: number; y?: number; set?: (x: number, y?: number) => void };
+  style?: EzgTextStyleLike;
+}
+
+interface EzgTextCtor {
+  prototype?: EzgTextProto;
+  new (text?: string, style?: Record<string, unknown>): EzgTextProto;
 }
 
 interface EzgLike {
-  Text?: { prototype?: EzgTextProto };
+  Text?: EzgTextCtor;
+}
+
+interface SavedBaseTextState {
+  fontSize: number;
+  lineHeight: number;
+  hasLineHeight: boolean;
+  wordWrap?: boolean;
+  wordWrapWidth?: number;
+  y: number;
+}
+
+let sharedMeasureCtx: CanvasRenderingContext2D | null | undefined;
+
+function getMeasureContext(): CanvasRenderingContext2D | null {
+  if (sharedMeasureCtx !== undefined) return sharedMeasureCtx;
+  if (typeof document === 'undefined') {
+    sharedMeasureCtx = null;
+    return null;
+  }
+  try {
+    const c = document.createElement('canvas');
+    sharedMeasureCtx = c.getContext('2d');
+  } catch {
+    sharedMeasureCtx = null;
+  }
+  return sharedMeasureCtx;
+}
+
+function measureWithFont(text: string, fontSize: number, fontFamily: string): number {
+  const ctx2d = getMeasureContext();
+  if (!ctx2d) return estimateTextWidth(text, fontSize);
+  try {
+    ctx2d.font = `${fontSize}px ${fontFamily}`;
+    const w = ctx2d.measureText(text).width;
+    return Number.isFinite(w) && w > 0 ? w : estimateTextWidth(text, fontSize);
+  } catch {
+    return estimateTextWidth(text, fontSize);
+  }
+}
+
+function parseNumericFontSize(val: number | string | undefined, fallback = 24): number {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val;
+  if (typeof val === 'string') {
+    const m = val.match(/(\d+(?:\.\d+)?)/);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  return fallback;
+}
+
+function getFontFamilyString(val: string | string[] | undefined): string {
+  if (Array.isArray(val) && val.length > 0) return val.join(', ');
+  if (typeof val === 'string' && val.trim()) return val;
+  return '"HummingStd-E", "UDKakugo_SmallPr6-B", "Microsoft YaHei", sans-serif';
+}
+
+function getObjY(obj: EzgTextProto): number {
+  if (typeof obj.y === 'number' && Number.isFinite(obj.y)) return obj.y;
+  if (obj.position && typeof obj.position.y === 'number') return obj.position.y;
+  return 0;
+}
+
+function setObjY(obj: EzgTextProto, y: number): void {
+  if (typeof obj.y === 'number') {
+    obj.y = y;
+  } else if (obj.position && typeof obj.position.y === 'number') {
+    obj.position.y = y;
+  }
+}
+
+function getObjX(obj: EzgTextProto): number {
+  if (typeof obj.x === 'number' && Number.isFinite(obj.x)) return obj.x;
+  if (obj.position && typeof obj.position.x === 'number') return obj.position.x;
+  return 0;
+}
+
+function setObjX(obj: EzgTextProto, x: number): void {
+  if (typeof obj.x === 'number') {
+    obj.x = x;
+  } else if (obj.position && typeof obj.position.x === 'number') {
+    obj.position.x = x;
+  }
+}
+
+function isDisplayObjectVisible(obj: EzgContainerLike | null | undefined): boolean {
+  let cur: EzgContainerLike | null | undefined = obj;
+  let hops = 0;
+  while (cur && hops < 12) {
+    if (cur.destroyed) return false;
+    if (cur.visible === false || cur.worldVisible === false) return false;
+    if (typeof cur.alpha === 'number' && cur.alpha <= 0.05) return false;
+    cur = cur.parent;
+    hops += 1;
+  }
+  return Boolean(obj);
 }
 
 export async function installTextHook(ctx: HookContext): Promise<HookInstallResult> {
   const ezg = ctx.modules.AOBA?.value as EzgLike | null;
-  const proto = ezg?.Text?.prototype;
-  if (!proto) {
+  const TextCtor = ezg?.Text;
+  const proto = TextCtor?.prototype;
+  if (!proto || !TextCtor) {
     ctx.diag.setHook('text', 'notFound', 'ezg.Text.prototype unavailable');
     return { name: 'text', status: 'notFound', detail: 'ezg.Text.prototype unavailable' };
   }
@@ -40,14 +176,271 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     const matcher = new PixiTextMatcher({ commonMap: mergedCommon, typeTextMap });
     let wrappedCount = 0;
 
+    // Bilingual runtime state for Plan 3 (in-box two-layer PixiJS) and Plan 4 (DOM overlays)
+    const baseStateMap = new WeakMap<object, SavedBaseTextState>();
+    const auxTextMap = new WeakMap<object, EzgTextProto>();
+    let activeBilingual: { target: EzgTextProto; pair: BilingualPair } | null = null;
+    let visWatchTimer: ReturnType<typeof setInterval> | null = null;
+
+    const ensureBaseState = (target: EzgTextProto): SavedBaseTextState => {
+      let saved = baseStateMap.get(target);
+      if (!saved) {
+        const fontSize = parseNumericFontSize(target.style?.fontSize, 24);
+        const hasLineHeight =
+          typeof target.style?.lineHeight === 'number' && target.style.lineHeight > 0;
+        const lineHeight = hasLineHeight
+          ? (target.style!.lineHeight as number)
+          : Math.round(fontSize * 1.38);
+        saved = {
+          fontSize,
+          lineHeight,
+          hasLineHeight,
+          wordWrap: target.style?.wordWrap,
+          wordWrapWidth: target.style?.wordWrapWidth,
+          y: getObjY(target),
+        };
+        baseStateMap.set(target, saved);
+      }
+      return saved;
+    };
+
+    const restoreBaseStyle = (target: EzgTextProto): void => {
+      const saved = baseStateMap.get(target);
+      if (saved) {
+        if (target.style) {
+          target.style.fontSize = saved.fontSize;
+          if (saved.hasLineHeight) {
+            target.style.lineHeight = saved.lineHeight;
+          } else {
+            delete target.style.lineHeight;
+          }
+        }
+        setObjY(target, saved.y);
+      }
+      const aux = auxTextMap.get(target);
+      if (aux) {
+        aux.visible = false;
+      }
+    };
+
+    const stopVisWatcher = (): void => {
+      if (visWatchTimer) {
+        clearInterval(visWatchTimer);
+        visWatchTimer = null;
+      }
+    };
+
+    const hideAllBilingualVisuals = (): void => {
+      if (activeBilingual) {
+        const aux = auxTextMap.get(activeBilingual.target);
+        if (aux) aux.visible = false;
+      }
+      ctx.bilingualOverlay?.hide();
+    };
+
+    const startVisWatcher = (): void => {
+      if (visWatchTimer || typeof setInterval === 'undefined') return;
+      visWatchTimer = setInterval(() => {
+        if (!activeBilingual) {
+          stopVisWatcher();
+          return;
+        }
+        const { target } = activeBilingual;
+        const visible = isDisplayObjectVisible(target);
+        const hasContent =
+          typeof target._text === 'string'
+            ? target._text.trim().length > 0
+            : typeof target.text === 'string'
+              ? target.text.trim().length > 0
+              : true;
+
+        const cfg = ctx.bilingual?.getConfig();
+        if (!visible || !hasContent || !cfg || cfg.mode === 'off') {
+          hideAllBilingualVisuals();
+          if (target.destroyed || !hasContent) {
+            activeBilingual = null;
+            stopVisWatcher();
+          }
+          return;
+        }
+
+        if (cfg.mode === 'in-box') {
+          const aux = auxTextMap.get(target);
+          if (aux) {
+            aux.visible = true;
+            if (typeof target.alpha === 'number') aux.alpha = target.alpha;
+          }
+        } else {
+          ctx.bilingualOverlay?.syncPosition();
+        }
+      }, 120);
+    };
+
+    const applyInBoxRender = (
+      target: EzgTextProto,
+      pair: BilingualPair,
+      cfg: BilingualConfig,
+    ): string => {
+      const base = ensureBaseState(target);
+      const fontFamily = getFontFamilyString(target.style?.fontFamily);
+      const maxWidth =
+        typeof base.wordWrapWidth === 'number' && base.wordWrapWidth >= 240
+          ? base.wordWrapWidth
+          : Math.round(base.fontSize * 30);
+      const maxHeight = Math.round(base.lineHeight * 3.15);
+
+      const layout = computeInBoxLayout({
+        jp: pair.jp,
+        cn: pair.zh,
+        baseFontSize: base.fontSize,
+        baseLineHeight: base.lineHeight,
+        maxWidth,
+        maxHeight,
+        jpScale: cfg.inBoxJpScale,
+        cnScale: cfg.inBoxCnScale,
+        measureLine: (line, sz) => measureWithFont(line, sz, fontFamily),
+      });
+
+      // Apply adaptive Chinese style to primary Pixi text object
+      if (target.style) {
+        target.style.fontSize = layout.cnFontSize;
+        target.style.lineHeight = layout.cnLineHeight;
+      }
+      setObjY(target, base.y + layout.cnOffsetY);
+
+      // Create or reuse sibling Japanese Pixi text object inside same parent container
+      let aux = auxTextMap.get(target);
+      if ((!aux || aux.destroyed) && target.parent && typeof target.parent.addChild === 'function') {
+        try {
+          aux = new TextCtor('', {
+            fontFamily,
+            fontSize: layout.jpFontSize,
+            lineHeight: layout.jpLineHeight,
+            fill: '#5c6f82',
+            align: target.style?.align ?? 'left',
+          });
+          target.parent.addChild(aux);
+          auxTextMap.set(target, aux);
+        } catch {
+          aux = undefined;
+        }
+      }
+
+      if (aux && !aux.destroyed) {
+        if (aux.style) {
+          aux.style.fontSize = layout.jpFontSize;
+          aux.style.lineHeight = layout.jpLineHeight;
+          aux.style.fill = '#5c6f82';
+        }
+        setObjX(aux, getObjX(target));
+        setObjY(aux, base.y + layout.jpOffsetY);
+        if (target.anchor && aux.anchor && typeof aux.anchor.set === 'function') {
+          aux.anchor.set(target.anchor.x ?? 0, target.anchor.y ?? 0);
+        }
+        const taggedJp = `${STORY_TAG_MARKER}${layout.jpText}`;
+        if ('text' in aux) {
+          aux.text = taggedJp;
+        } else {
+          aux._text = taggedJp;
+        }
+        aux.visible = true;
+        aux.alpha = typeof target.alpha === 'number' ? target.alpha : 1;
+      }
+
+      return `${STORY_TAG_MARKER}${layout.cnText}`;
+    };
+
+    const setMainTextImmediate = (target: EzgTextProto, text: string): void => {
+      if ('text' in target) {
+        target.text = text;
+      } else {
+        target._text = text;
+        target.updateText?.(false);
+      }
+    };
+
+    // React immediately when user switches bilingual mode or drags sliders in panel
+    ctx.bilingual?.subscribe((cfg) => {
+      if (!activeBilingual) {
+        if (cfg.mode === 'off' || cfg.mode === 'in-box') {
+          ctx.bilingualOverlay?.hide();
+        }
+        return;
+      }
+      const { target, pair } = activeBilingual;
+      if (!isDisplayObjectVisible(target)) {
+        hideAllBilingualVisuals();
+        return;
+      }
+
+      if (cfg.mode === 'off') {
+        restoreBaseStyle(target);
+        ctx.bilingualOverlay?.hide();
+        setMainTextImmediate(target, `${STORY_TAG_MARKER}${pair.zh}`);
+        stopVisWatcher();
+      } else if (cfg.mode === 'in-box') {
+        ctx.bilingualOverlay?.hide();
+        const cnDisplay = applyInBoxRender(target, pair, cfg);
+        setMainTextImmediate(target, cnDisplay);
+        startVisWatcher();
+      } else if (cfg.mode === 'float-jp') {
+        restoreBaseStyle(target);
+        setMainTextImmediate(target, `${STORY_TAG_MARKER}${pair.zh}`);
+        ctx.bilingualOverlay?.showPair(pair);
+        startVisWatcher();
+      } else if (cfg.mode === 'bottom-cn') {
+        restoreBaseStyle(target);
+        setMainTextImmediate(target, `${STORY_TAG_MARKER}${pair.jp}`);
+        ctx.bilingualOverlay?.showPair(pair);
+        startVisWatcher();
+      }
+    });
+
     if (typeof proto.typeText === 'function') {
       const origTypeText = proto.typeText;
-      proto.typeText = function (text: unknown, ...rest: unknown[]) {
+      proto.typeText = function (this: EzgTextProto, text: unknown, ...rest: unknown[]) {
         if (typeof text === 'string') {
-          const nextText = matcher.translateTypeText(text);
-          if (nextText === text && /[\u3040-\u30ff]/.test(text) && text.trim().length >= 4) {
+          const isStoryTagged = text.startsWith(STORY_TAG_MARKER);
+          let nextText = isStoryTagged ? text : matcher.translateTypeText(text);
+
+          if (!isStoryTagged && nextText === text && /[\u3040-\u30ff]/.test(text) && text.trim().length >= 4) {
             ctx.editor?.recordUntranslatedVoice(text);
+          } else if (!isStoryTagged && nextText !== text) {
+            ctx.bilingual?.registerPair(text, nextText);
           }
+
+          const bilingual = ctx.bilingual;
+          if (bilingual) {
+            const cfg = bilingual.getConfig();
+            const pair = bilingual.lookup(nextText) ?? bilingual.lookup(text);
+
+            if (pair && cfg.mode !== 'off') {
+              activeBilingual = { target: this, pair };
+              if (cfg.mode === 'in-box') {
+                ctx.bilingualOverlay?.hide();
+                nextText = applyInBoxRender(this, pair, cfg);
+              } else if (cfg.mode === 'float-jp') {
+                restoreBaseStyle(this);
+                nextText = `${STORY_TAG_MARKER}${pair.zh}`;
+                ctx.bilingualOverlay?.showPair(pair);
+              } else if (cfg.mode === 'bottom-cn') {
+                restoreBaseStyle(this);
+                nextText = `${STORY_TAG_MARKER}${pair.jp}`;
+                ctx.bilingualOverlay?.showPair(pair);
+              }
+              startVisWatcher();
+            } else {
+              restoreBaseStyle(this);
+              if (activeBilingual?.target === this) {
+                activeBilingual = null;
+                ctx.bilingualOverlay?.hide();
+                stopVisWatcher();
+              } else if (cfg.mode === 'off') {
+                ctx.bilingualOverlay?.hide();
+              }
+            }
+          }
+
           return origTypeText.call(this, nextText, ...rest);
         }
         return origTypeText.call(this, text, ...rest);

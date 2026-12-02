@@ -134,6 +134,9 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
         commMap,
         nameMap,
         tagMarker: STORY_TAG_MARKER,
+        onLineMatched: (jp, zh, speaker) => {
+          ctx.bilingual?.registerPair(jp, zh, speaker);
+        },
       });
 
       let translatorLabel = story ? story.translator || (preview ? '本地预览' : '社区译者') : '暂无译文';
@@ -153,6 +156,11 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
             for (const [idx, trans] of mt.texts) {
               const target = items[idx];
               if (target && typeof target.text === 'string' && !target.text.startsWith(STORY_TAG_MARKER)) {
+                ctx.bilingual?.registerPair(
+                  target.text,
+                  trans,
+                  typeof target.speaker === 'string' ? target.speaker : undefined,
+                );
                 target.text = `${STORY_TAG_MARKER}${trans}`;
                 mtCount += 1;
               }

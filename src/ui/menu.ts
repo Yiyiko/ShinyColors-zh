@@ -1,6 +1,7 @@
 import { readCustomSource, writeCustomSource } from '../data/repository';
 import { type StoryEditorStore, triggerTextDownload } from '../dev/story-editor';
 import { APP_NAME, APP_VERSION } from '../meta';
+import type { BilingualSettingsPanel } from './bilingual-panel';
 import type { DiagnosticsPanel } from './diagnostics-panel';
 import { showToast } from './toast';
 import type { TranslateSettingsPanel } from './translate-settings';
@@ -8,6 +9,7 @@ import type { TranslateSettingsPanel } from './translate-settings';
 export interface MenuActions {
   panel: DiagnosticsPanel;
   mtPanel?: TranslateSettingsPanel;
+  bilingualPanel?: BilingualSettingsPanel;
   editor: StoryEditorStore;
   onToggleEnabled: () => boolean;
   onClearCache: () => Promise<void> | void;
@@ -43,6 +45,12 @@ export function registerUserscriptMenus(actions: MenuActions): void {
   GM_registerMenuCommand(`打开 ${APP_NAME} v${APP_VERSION} 诊断面板`, () => {
     actions.panel.toggle();
   });
+
+  if (actions.bilingualPanel) {
+    GM_registerMenuCommand('双语字幕设置（框内双层 / 悬浮条 / 底部字幕）', () => {
+      actions.bilingualPanel?.toggle();
+    });
+  }
 
   if (actions.mtPanel) {
     GM_registerMenuCommand('实时机翻设置（自定义 API / 免费保底）', () => {

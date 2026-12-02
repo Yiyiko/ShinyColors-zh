@@ -1,0 +1,359 @@
+import type { BilingualConfig, BilingualPair, BilingualStore } from '../core/bilingual';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function findPrimaryGameCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const canvases = Array.from(document.querySelectorAll('canvas'));
+  let best: HTMLCanvasElement | null = null;
+  let bestArea = 0;
+  for (const c of canvases) {
+    const rect = c.getBoundingClientRect();
+    const area = rect.width * rect.height;
+    if (area > bestArea && rect.width >= 200 && rect.height >= 150) {
+      best = c;
+      bestArea = area;
+    }
+  }
+  return best;
+}
+
+/**
+ * Independent Shadow DOM subtitle layer powering:
+ * - Plan 4A (`float-jp`): docked frosted-glass Japanese bar above the white dialog box (selectable & copyable)
+ * - Plan 4B (`bottom-cn`): cinema-style centered outlined Chinese subtitle bar docked at canvas bottom
+ */
+export class BilingualOverlay {
+  private host: HTMLDivElement | null = null;
+  private shadow: ShadowRoot | null = null;
+  private barEl: HTMLDivElement | null = null;
+  private currentPair: BilingualPair | null = null;
+  private dismissedForCurrent = false;
+  private visible = false;
+  private unsubscribe: (() => void) | null = null;
+  private resizeHandler: (() => void) | null = null;
+  private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private readonly store: BilingualStore) {
+    this.unsubscribe = this.store.subscribe(() => {
+      this.dismissedForCurrent = false;
+      this.render();
+    });
+  }
+
+  showPair(pair: BilingualPair): void {
+    const same =
+      this.currentPair &&
+      this.currentPair.jp === pair.jp &&
+      this.currentPair.zh === pair.zh;
+    this.currentPair = pair;
+    if (!same) {
+      this.dismissedForCurrent = false;
+    }
+    this.visible = true;
+    this.render();
+  }
+
+  hide(): void {
+    this.visible = false;
+    if (this.host) {
+      this.host.style.display = 'none';
+    }
+  }
+
+  isVisible(): boolean {
+    return this.visible && !this.dismissedForCurrent && this.host?.style.display === 'block';
+  }
+
+  syncPosition(): void {
+    if (!this.visible || this.dismissedForCurrent) return;
+    const cfg = this.store.getConfig();
+    if (cfg.mode !== 'float-jp' && cfg.mode !== 'bottom-cn') return;
+    this.applyPosition(cfg);
+  }
+
+  destroy(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    if (this.resizeHandler && typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.resizeHandler);
+      window.removeEventListener('scroll', this.resizeHandler, true);
+      this.resizeHandler = null;
+    }
+    if (this.copyResetTimer) {
+      clearTimeout(this.copyResetTimer);
+      this.copyResetTimer = null;
+    }
+    this.host?.remove();
+    this.host = null;
+    this.shadow = null;
+    this.barEl = null;
+  }
+
+  private ensureMounted(): boolean {
+    if (typeof document === 'undefined') return false;
+    if (this.host && this.shadow) return true;
+
+    const host = document.createElement('div');
+    host.id = 'sczh-bilingual-overlay-host';
+    host.style.position = 'fixed';
+    host.style.inset = '0';
+    host.style.pointerEvents = 'none';
+    host.style.zIndex = '2147483640';
+    host.style.display = 'none';
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    (document.body ?? document.documentElement).appendChild(host);
+    this.host = host;
+    this.shadow = shadow;
+
+    if (typeof window !== 'undefined' && !this.resizeHandler) {
+      this.resizeHandler = () => this.syncPosition();
+      window.addEventListener('resize', this.resizeHandler, { passive: true });
+      window.addEventListener('scroll', this.resizeHandler, { passive: true, capture: true });
+    }
+    return true;
+  }
+
+  private render(): void {
+    const cfg = this.store.getConfig();
+    if (
+      !this.visible ||
+      this.dismissedForCurrent ||
+      !this.currentPair ||
+      (cfg.mode !== 'float-jp' && cfg.mode !== 'bottom-cn')
+    ) {
+      if (this.host) this.host.style.display = 'none';
+      return;
+    }
+
+    if (!this.ensureMounted() || !this.shadow || !this.host) return;
+
+    const bgAlpha = cfg.overlayOpacity.toFixed(2);
+    const pair = this.currentPair;
+
+    if (cfg.mode === 'float-jp') {
+      const jpHtml = escapeHtml(pair.jp).replace(/\n/g, '<br/>');
+      this.shadow.innerHTML = `
+        <style>
+          .wrap {
+            position: fixed;
+            box-sizing: border-box;
+            pointer-events: auto;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 7px 12px;
+            border-radius: 10px;
+            background: rgba(15, 23, 42, ${bgAlpha});
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+            color: #f1f5f9;
+            font-family: "Yu Gothic", "Meiryo", "Hiragino Sans", system-ui, sans-serif;
+            transition: opacity 0.14s ease;
+          }
+          .badge {
+            flex: 0 0 auto;
+            background: #38bdf8;
+            color: #0f172a;
+            font-weight: 800;
+            font-size: 11px;
+            line-height: 1;
+            padding: 4px 6px;
+            border-radius: 5px;
+            letter-spacing: 0.4px;
+            user-select: none;
+          }
+          .text {
+            flex: 1 1 auto;
+            font-size: ${cfg.floatJpFontSize}px;
+            line-height: 1.38;
+            color: #f8fafc;
+            user-select: text;
+            cursor: text;
+            word-break: break-word;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+          }
+          .actions {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            user-select: none;
+          }
+          .btn {
+            background: rgba(51, 65, 85, 0.85);
+            color: #f1f5f9;
+            border: 1px solid rgba(148, 163, 184, 0.45);
+            border-radius: 6px;
+            padding: 3px 8px;
+            font-size: 11px;
+            cursor: pointer;
+            line-height: 1.3;
+          }
+          .btn:hover { background: rgba(71, 85, 105, 0.95); }
+          .btn-x {
+            background: transparent;
+            border-color: transparent;
+            color: #94a3b8;
+            padding: 2px 5px;
+            font-size: 14px;
+          }
+          .btn-x:hover { color: #f8fafc; background: rgba(255, 255, 255, 0.1); }
+        </style>
+        <div class="wrap" id="sczh-bar">
+          <span class="badge">JP</span>
+          <div class="text" lang="ja">${jpHtml}</div>
+          <div class="actions">
+            ${cfg.showCopyButton ? '<button class="btn" id="sczh-copy" type="button" title="复制日文原文">复制</button>' : ''}
+            <button class="btn btn-x" id="sczh-dismiss" type="button" title="暂时隐藏本句">×</button>
+          </div>
+        </div>
+      `;
+
+      this.shadow.getElementById('sczh-copy')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const btn = e.currentTarget as HTMLButtonElement;
+        void navigator.clipboard?.writeText(pair.jp);
+        btn.textContent = '已复制';
+        if (this.copyResetTimer) clearTimeout(this.copyResetTimer);
+        this.copyResetTimer = setTimeout(() => {
+          btn.textContent = '复制';
+        }, 1200);
+      });
+    } else {
+      const cnHtml = escapeHtml(pair.zh).replace(/\n/g, '<br/>');
+      this.shadow.innerHTML = `
+        <style>
+          .wrap {
+            position: fixed;
+            box-sizing: border-box;
+            pointer-events: auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 9px 36px 10px;
+            background: rgba(12, 16, 26, ${bgAlpha});
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            border-top: 2px solid rgba(56, 189, 248, 0.55);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+            text-align: center;
+            font-family: "HummingStd-E", "UDKakugo_SmallPr6-B", "Microsoft YaHei", system-ui, sans-serif;
+          }
+          .wrap.floating-inside {
+            border-radius: 10px;
+            border: 1px solid rgba(56, 189, 248, 0.35);
+          }
+          .text {
+            font-size: ${cfg.bottomCnFontSize}px;
+            line-height: 1.36;
+            font-weight: 600;
+            color: #ffffff;
+            user-select: text;
+            word-break: break-word;
+            text-shadow:
+              0 1px 3px rgba(0, 0, 0, 0.95),
+              1px 0 2px rgba(0, 0, 0, 0.95),
+              -1px 0 2px rgba(0, 0, 0, 0.95),
+              0 -1px 2px rgba(0, 0, 0, 0.95),
+              0 2px 6px rgba(0, 0, 0, 0.8);
+          }
+          .btn-x {
+            position: absolute;
+            right: 8px;
+            top: 6px;
+            background: transparent;
+            border: none;
+            color: rgba(148, 163, 184, 0.7);
+            font-size: 14px;
+            cursor: pointer;
+            padding: 2px 6px;
+            border-radius: 4px;
+          }
+          .btn-x:hover { color: #f8fafc; background: rgba(255, 255, 255, 0.12); }
+        </style>
+        <div class="wrap" id="sczh-bar">
+          <div class="text" lang="zh-CN">${cnHtml}</div>
+          <button class="btn-x" id="sczh-dismiss" type="button" title="暂时隐藏本句">×</button>
+        </div>
+      `;
+    }
+
+    this.barEl = this.shadow.getElementById('sczh-bar') as HTMLDivElement | null;
+    this.shadow.getElementById('sczh-dismiss')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.dismissedForCurrent = true;
+      if (this.host) this.host.style.display = 'none';
+    });
+
+    this.host.style.display = 'block';
+    this.applyPosition(cfg);
+  }
+
+  private applyPosition(cfg: BilingualConfig): void {
+    if (!this.barEl || typeof window === 'undefined') return;
+    const canvas = findPrimaryGameCanvas();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    if (cfg.mode === 'float-jp') {
+      if (canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const left = Math.max(8, Math.round(rect.left + rect.width * 0.072));
+        const width = Math.min(vw - left - 8, Math.round(rect.width * 0.89));
+        // Anchor bottom edge of JP bar cleanly right above the white dialog nameplate (~26.5% from canvas bottom)
+        const bottomFromViewport = Math.max(12, Math.round(vh - rect.bottom + rect.height * 0.265));
+        this.barEl.style.left = `${left}px`;
+        this.barEl.style.width = `${Math.max(240, width)}px`;
+        this.barEl.style.bottom = `${bottomFromViewport}px`;
+        this.barEl.style.top = 'auto';
+      } else {
+        this.barEl.style.left = '50%';
+        this.barEl.style.transform = 'translateX(-50%)';
+        this.barEl.style.width = 'min(860px, 90vw)';
+        this.barEl.style.bottom = '26vh';
+        this.barEl.style.top = 'auto';
+      }
+      return;
+    }
+
+    // bottom-cn mode
+    if (canvas) {
+      const rect = canvas.getBoundingClientRect();
+      const spaceBelow = vh - rect.bottom;
+      const useOutside = cfg.bottomOutsideCanvas && spaceBelow >= 56;
+      this.barEl.classList.toggle('floating-inside', !useOutside);
+
+      if (useOutside) {
+        this.barEl.style.left = `${Math.max(0, Math.round(rect.left))}px`;
+        this.barEl.style.width = `${Math.min(vw, Math.round(rect.width))}px`;
+        this.barEl.style.top = `${Math.round(rect.bottom)}px`;
+        this.barEl.style.bottom = 'auto';
+      } else {
+        const left = Math.max(8, Math.round(rect.left + rect.width * 0.04));
+        const width = Math.min(vw - left - 8, Math.round(rect.width * 0.92));
+        const bottomFromViewport = Math.max(8, Math.round(vh - rect.bottom + 8));
+        this.barEl.style.left = `${left}px`;
+        this.barEl.style.width = `${Math.max(260, width)}px`;
+        this.barEl.style.bottom = `${bottomFromViewport}px`;
+        this.barEl.style.top = 'auto';
+      }
+    } else {
+      this.barEl.classList.add('floating-inside');
+      this.barEl.style.left = '50%';
+      this.barEl.style.transform = 'translateX(-50%)';
+      this.barEl.style.width = 'min(920px, 94vw)';
+      this.barEl.style.bottom = '12px';
+      this.barEl.style.top = 'auto';
+    }
+  }
+}

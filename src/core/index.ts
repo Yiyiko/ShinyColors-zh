@@ -1,4 +1,19 @@
 export {
+  BILINGUAL_STORAGE_KEY,
+  BilingualStore,
+  computeInBoxLayout,
+  DEFAULT_BILINGUAL_CONFIG,
+  estimateTextWidth,
+  loadBilingualConfig,
+  sanitizeBilingualConfig,
+  saveBilingualConfig,
+  type BilingualConfig,
+  type BilingualMode,
+  type BilingualPair,
+  type InBoxLayoutInput,
+  type InBoxLayoutResult,
+} from './bilingual';
+export {
   createUniqueStoryIdGenerator,
   decodeCsvNewlines,
   encodeCsvNewlines,
