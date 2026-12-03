@@ -293,7 +293,7 @@ export class BilingualSettingsPanel {
           <button type="button" class="btn" id="bi-close">关闭</button>
         </div>
         <div class="note">
-          全部设置<b>即时保存并实时生效</b>（无需刷新页面），且不污染游戏内置文本履历（Log）。隐藏对话框或退出剧情时字幕自动消失。
+          全部设置<b>即时保存并实时生效</b>（无需刷新页面），双语逐字按主台词显示比例自动同步且不污染文本履历（Log）。隐藏对话框或退出剧情时字幕自动消失。
         </div>
 
         <div class="mode-grid">${cardsHtml}</div>
@@ -307,11 +307,6 @@ export class BilingualSettingsPanel {
         <div id="bi-preview-wrap">${this.renderPreviewHtml(cfg)}</div>
 
         <div class="controls">
-          <div class="slider-row">
-            <span>字幕打字速度（慢→快）</span>
-            <input type="range" id="bi-cps" min="5" max="60" step="1" value="${cfg.typewriterCps}" />
-            <span class="val" id="bi-cps-val">${cfg.typewriterCps}字/秒</span>
-          </div>
           <div class="slider-row">
             <span>方案 3 · 日文字号比例</span>
             <input type="range" id="bi-jp-scale" min="50" max="85" step="1" value="${Math.round(cfg.inBoxJpScale * 100)}" />
@@ -401,7 +396,6 @@ export class BilingualSettingsPanel {
       });
     };
 
-    bindSlider('bi-cps', 'bi-cps-val', '字/秒', (n) => ({ typewriterCps: n }));
     bindSlider('bi-jp-scale', 'bi-jp-scale-val', '%', (n) => ({ inBoxJpScale: n / 100 }));
     bindSlider('bi-cn-scale', 'bi-cn-scale-val', '%', (n) => ({ inBoxCnScale: n / 100 }));
     bindSlider('bi-float-jp-size', 'bi-float-jp-val', 'px', (n) => ({ floatJpFontSize: n }));
