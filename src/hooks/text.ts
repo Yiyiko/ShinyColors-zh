@@ -649,12 +649,10 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
           const bilingual = ctx.bilingual;
           let handledByBilingual = false;
 
-          if (bilingual) {
-            const hit = isStoryTagged
-              ? bilingual.lookupWithPrefix(this._text)
-              : this._text.trim().length >= 4
-                ? bilingual.lookupWithPrefix(this._text)
-                : null;
+          if (bilingual && bilingual.size() > 0) {
+            const shouldCheckBilingual =
+              isStoryTagged || (bilingual.getMode() !== 'off' && this._text.length >= 4);
+            const hit = shouldCheckBilingual ? bilingual.lookupWithPrefix(this._text) : null;
             if (hit && !isLogBurst(this, hit.pair.zh)) {
               handledByBilingual = true;
               const { pair, ratio } = hit;

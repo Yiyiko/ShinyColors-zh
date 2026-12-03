@@ -9,8 +9,8 @@ import type { HookContext, HookInstallResult } from './types';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export type ApiHandler = (body: Record<string, unknown>) => Promise<void> | void;
 
-interface RouteEntry {
-  matcher: string | RegExp;
+interface RegexRouteEntry {
+  matcher: RegExp;
   handlers: ApiHandler[];
 }
 
@@ -25,7 +25,15 @@ function compileRoutePattern(pattern: string): string | RegExp {
 }
 
 export class ApiRouter {
-  private routes: Record<HttpMethod, RouteEntry[]> = {
+  private exactRoutes: Record<HttpMethod, Map<string, ApiHandler[]>> = {
+    GET: new Map(),
+    POST: new Map(),
+    PUT: new Map(),
+    PATCH: new Map(),
+    DELETE: new Map(),
+  };
+
+  private regexRoutes: Record<HttpMethod, RegexRouteEntry[]> = {
     GET: [],
     POST: [],
     PUT: [],
@@ -36,29 +44,47 @@ export class ApiRouter {
   register(method: HttpMethod, patterns: string | readonly string[], handler: ApiHandler): void {
     const list = typeof patterns === 'string' ? [patterns] : patterns;
     for (const pat of list) {
-      this.routes[method].push({
-        matcher: compileRoutePattern(pat),
-        handlers: [handler],
-      });
+      const compiled = compileRoutePattern(pat);
+      if (typeof compiled === 'string') {
+        const bucket = this.exactRoutes[method];
+        const existing = bucket.get(compiled);
+        if (existing) {
+          existing.push(handler);
+        } else {
+          bucket.set(compiled, [handler]);
+        }
+      } else {
+        this.regexRoutes[method].push({
+          matcher: compiled,
+          handlers: [handler],
+        });
+      }
     }
   }
 
   async dispatch(method: string, reqPath: string, body: unknown): Promise<number> {
     if (!body || typeof body !== 'object') return 0;
     const upper = method.toUpperCase() as HttpMethod;
-    const entries = this.routes[upper];
-    if (!entries || entries.length === 0) return 0;
+    const exactBucket = this.exactRoutes[upper];
+    const regexEntries = this.regexRoutes[upper];
+    if (!exactBucket && (!regexEntries || regexEntries.length === 0)) return 0;
 
     let executed = 0;
-    for (const entry of entries) {
-      const matched =
-        typeof entry.matcher === 'string'
-          ? entry.matcher === reqPath
-          : entry.matcher.test(reqPath);
-      if (!matched) continue;
-      for (const fn of entry.handlers) {
+    const exactHandlers = exactBucket?.get(reqPath);
+    if (exactHandlers) {
+      for (const fn of exactHandlers) {
         await fn(body as Record<string, unknown>);
         executed += 1;
+      }
+    }
+
+    if (regexEntries && regexEntries.length > 0) {
+      for (const entry of regexEntries) {
+        if (!entry.matcher.test(reqPath)) continue;
+        for (const fn of entry.handlers) {
+          await fn(body as Record<string, unknown>);
+          executed += 1;
+        }
       }
     }
     return executed;
@@ -611,7 +637,6 @@ export function registerDefaultApiRoutes(
   router.register('POST', ['characterAlbums/characters/{num}'], handleCharacterProfile);
 
   // 9. Character Voice Bubbles & Comments (myPage / fesTop / produce / gasha / album)
-  let noWrapVoiceCache: Map<string, string> | null = null;
   let mergedSpeakerMap: Map<string, string> | null = null;
   const buildSpeakerMap = (
     nameMap: ReadonlyMap<string, string>,
@@ -650,27 +675,16 @@ export function registerDefaultApiRoutes(
     translateSpeakerName = false,
   ): Promise<void> => {
     if (list.length === 0) return;
-    const [typeTextMap, commStoryMap, nameMap, idolNameMap] = await Promise.all([
+    const [typeTextMap, commStoryMap, compactVoiceMap, nameMap, idolNameMap] = await Promise.all([
       repo.getTypeTextMap(),
       repo.getCommStoryMap(),
+      repo.getCompactVoiceMap(),
       repo.getNameMap(),
       repo.getIdolNameMap(),
     ]);
 
     if (!mergedSpeakerMap && (nameMap.size > 0 || idolNameMap.size > 0)) {
       mergedSpeakerMap = buildSpeakerMap(nameMap, idolNameMap);
-    }
-
-    if (!noWrapVoiceCache && (typeTextMap.size > 0 || commStoryMap.size > 0)) {
-      noWrapVoiceCache = new Map<string, string>();
-      for (const [k, v] of typeTextMap) {
-        const compact = k.replace(/[\s\u3000]+/g, '');
-        if (compact && !noWrapVoiceCache.has(compact)) noWrapVoiceCache.set(compact, v);
-      }
-      for (const [k, v] of commStoryMap) {
-        const compact = k.replace(/[\s\u3000]+/g, '');
-        if (compact && !noWrapVoiceCache.has(compact)) noWrapVoiceCache.set(compact, v);
-      }
     }
 
     const spMap = mergedSpeakerMap ?? nameMap;
@@ -685,7 +699,7 @@ export function registerDefaultApiRoutes(
         const hit =
           typeTextMap.get(norm) ??
           commStoryMap.get(norm) ??
-          noWrapVoiceCache?.get(compact);
+          compactVoiceMap.get(compact);
         if (hit) {
           rec[field] = hit;
         } else {
@@ -708,7 +722,10 @@ export function registerDefaultApiRoutes(
 
     if (missedVoices.length > 0 && translator?.isVoiceTranslationEnabled()) {
       try {
-        const mtMap = await translator.translateVoices(missedVoices.map((m) => m.norm));
+        const mtMap = await translator.translateVoices(
+          missedVoices.map((m) => m.norm),
+          { budgetMs: 2500 },
+        );
         for (const { rec, norm } of missedVoices) {
           const trans = mtMap.get(norm);
           if (trans) {
@@ -862,24 +879,21 @@ export function installApiHook(
   }
 
   const originPush = proto.push;
-  proto.push = function (this: unknown[], ...args: unknown[]) {
-    if (
-      args.length === 1 &&
-      args[0] &&
-      typeof args[0] === 'object' &&
-      !Array.isArray(args[0])
-    ) {
-      const item = args[0] as Record<string, unknown>;
+  proto.push = function (this: unknown[], item?: unknown) {
+    if (arguments.length === 1) {
       if (
-        typeof item.method === 'string' &&
-        typeof item.path === 'string' &&
-        typeof item.resolve === 'function' &&
+        item !== null &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).resolve === 'function' &&
+        typeof (item as Record<string, unknown>).path === 'string' &&
+        typeof (item as Record<string, unknown>).method === 'string' &&
         'options' in item
       ) {
-        const origResolve = item.resolve as (res: unknown) => unknown;
-        const method = item.method;
-        const reqPath = item.path;
-        item.resolve = async function (res: unknown) {
+        const rec = item as Record<string, unknown>;
+        const origResolve = rec.resolve as (res: unknown) => unknown;
+        const method = rec.method as string;
+        const reqPath = rec.path as string;
+        rec.resolve = async function (res: unknown) {
           try {
             const body = (res as { body?: unknown } | null)?.body;
             if (body) {
@@ -891,8 +905,9 @@ export function installApiHook(
           return origResolve.call(this, res);
         };
       }
+      return originPush.call(this, item);
     }
-    return originPush.apply(this, args);
+    return originPush.apply(this, arguments as unknown as unknown[]);
   };
 
   if (proto === Array.prototype) {

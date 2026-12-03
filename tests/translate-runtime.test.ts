@@ -160,4 +160,74 @@ describe('Runtime machine translation (custom API + free fallback)', () => {
     expect(r2.ok).toBe(true);
     expect(seenSessions[0]).toBe(seenSessions[1]);
   });
+
+  it('does not block translateVoices beyond budgetMs and populates cache in background', async () => {
+    let resolveHttp!: (res: { status: number; text: string }) => void;
+    const http = vi.fn<MtHttpClient>(
+      () =>
+        new Promise((resolve) => {
+          resolveHttp = resolve;
+        }),
+    );
+
+    const translator = new RuntimeTranslator({
+      cache: new MemoryCache(),
+      http,
+      config: createDefaultMtConfig(),
+    });
+
+    const start = Date.now();
+    const first = await translator.translateVoices(['遅いレスポンス'], { budgetMs: 30 });
+    expect(Date.now() - start).toBeLessThan(200);
+    expect(first.size).toBe(0);
+    expect(http).toHaveBeenCalledTimes(1);
+
+    // Background translation finishes and caches result
+    resolveHttp({ status: 200, text: JSON.stringify(['延迟返回译文']) });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Next visit hits cache instantly with zero extra HTTP calls
+    const second = await translator.translateVoices(['遅いレスポンス'], { budgetMs: 30 });
+    expect(second.get('遅いレスポンス')).toBe('延迟返回译文');
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens free-tier circuit breaker after all 3 channels fail and resets on testConnection success', async () => {
+    let clock = 10_000;
+    let shouldFail = true;
+    const http = vi.fn<MtHttpClient>(async () => {
+      if (shouldFail) return { status: 429, text: 'rate limited' };
+      return { status: 200, text: JSON.stringify(['测试恢复']) };
+    });
+
+    const translator = new RuntimeTranslator({
+      cache: new MemoryCache(),
+      http,
+      config: createDefaultMtConfig(),
+      freeCooldownMs: 60_000,
+      now: () => clock,
+    });
+
+    // First auto voice attempt fails across all 3 tiers and opens circuit breaker
+    await expect(translator.translateVoices(['失敗テスト'])).rejects.toThrow();
+    expect(translator.isFreeCircuitOpen()).toBe(true);
+    const callsAfterFailure = http.mock.calls.length;
+    expect(callsAfterFailure).toBe(3);
+
+    // During cooldown, voice calls return immediately with zero network requests
+    const skipped = await translator.translateVoices(['次の画面ボイス'], { budgetMs: 100 });
+    expect(skipped.size).toBe(0);
+    expect(http).toHaveBeenCalledTimes(callsAfterFailure);
+
+    // Explicit testConnection bypasses cooldown and resets breaker on success
+    shouldFail = false;
+    const probe = await translator.testConnection();
+    expect(probe.ok).toBe(true);
+    expect(translator.isFreeCircuitOpen()).toBe(false);
+
+    // After advancing past cooldown, normal voice translation works again
+    clock += 65_000;
+    const recovered = await translator.translateVoices(['次の画面ボイス']);
+    expect(recovered.get('次の画面ボイス')).toBe('测试恢复');
+  });
 });

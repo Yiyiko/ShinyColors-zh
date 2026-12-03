@@ -28,4 +28,30 @@ describe('TemplateTextMatcher (community text,trans,type rules)', () => {
     expect(matcher.translate('プロデュース開始時に絆+10')).toBe('培育开始时羁绊+10');
     expect(matcher.translate('八宮めぐるのファン人数を1億人にする')).toBe('让八宫巡的粉丝数达到1亿人');
   });
+
+  it('routes blank-type literal rows to textMap when CSV uses explicit type="exp" (title.csv pattern)', () => {
+    const csv = [
+      'text,trans,type',
+      'W.I.N.G.編,W.I.N.G.篇,',
+      'あた,略略略,',
+      '5.らくがき青空 (1),5.涂鸦青空 (1),',
+      '第$num話,第$1话,exp',
+      'シーズン$num,季度$1,exp',
+    ].join('\n');
+
+    const dict = compileTemplateCsv(csv);
+    expect(dict.expMap.size).toBe(2);
+    expect(dict.textMap.get('W.I.N.G.編')).toBe('W.I.N.G.篇');
+    expect(dict.textMap.get('5.らくがき青空 (1)')).toBe('5.涂鸦青空 (1)');
+
+    const matcher = new TemplateTextMatcher(dict);
+    expect(matcher.translate('W.I.N.G.編')).toBe('W.I.N.G.篇');
+    expect(matcher.translate('5.らくがき青空 (1)')).toBe('5.涂鸦青空 (1)');
+    expect(matcher.translate('第3話')).toBe('第3话');
+    expect(matcher.translate('シーズン2')).toBe('季度2');
+    // Short blank-type literal 'あた' must NOT corrupt longer titles via substring regex
+    expect(matcher.translate('あたたかい朝')).toBe('あたたかい朝');
+    // Second miss hits negative cache and returns identical text
+    expect(matcher.translate('あたたかい朝')).toBe('あたたかい朝');
+  });
 });

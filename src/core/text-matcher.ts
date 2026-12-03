@@ -1,6 +1,7 @@
 import { normalizeLookupText } from './normalize';
 
 export const STORY_TAG_MARKER = '\u200c';
+const PURE_NUMERIC_OR_PUNCT_RE = /^[0-9０-９\s.,:/%+()\-~〜!！?？]+$/;
 
 export interface TextMatcherOptions {
   commonMap?: ReadonlyMap<string, string>;
@@ -18,6 +19,7 @@ export class PixiTextMatcher {
   private typeTextMap: ReadonlyMap<string, string>;
   private commonNoWrapMap = new Map<string, string>();
   private typeTextNoWrapMap = new Map<string, string>();
+  private staticCache = new Map<string, string | null>();
   private readonly typingTtlMs: number;
   private readonly now: () => number;
   private activeTyping: Array<{ text: string; expiresAt: number }> = [];
@@ -36,6 +38,7 @@ export class PixiTextMatcher {
   ): void {
     this.commonMap = commonMap;
     this.typeTextMap = typeTextMap;
+    this.staticCache.clear();
     this.rebuildNoWrapIndexes();
   }
 
@@ -57,8 +60,18 @@ export class PixiTextMatcher {
   }
 
   private pruneExpired(): void {
+    if (this.activeTyping.length === 0) return;
     const current = this.now();
-    this.activeTyping = this.activeTyping.filter((item) => item.expiresAt > current);
+    let hasExpired = false;
+    for (let i = 0; i < this.activeTyping.length; i++) {
+      if (this.activeTyping[i].expiresAt <= current) {
+        hasExpired = true;
+        break;
+      }
+    }
+    if (hasExpired) {
+      this.activeTyping = this.activeTyping.filter((item) => item.expiresAt > current);
+    }
   }
 
   private recordTyping(text: string): void {
@@ -67,6 +80,7 @@ export class PixiTextMatcher {
   }
 
   isTypingPrefix(text: string): boolean {
+    if (this.activeTyping.length === 0) return false;
     this.pruneExpired();
     for (const item of this.activeTyping) {
       if (item.text.startsWith(text)) {
@@ -89,15 +103,23 @@ export class PixiTextMatcher {
   translateStaticText(text: string): string {
     if (typeof text !== 'string' || !text.trim()) return text;
     if (text.startsWith(STORY_TAG_MARKER)) return text;
+    if (PURE_NUMERIC_OR_PUNCT_RE.test(text)) return text;
     if (this.isTypingPrefix(text)) return text;
+
+    const cached = this.staticCache.get(text);
+    if (cached !== undefined) return cached === null ? text : cached;
+
     const key = normalizeLookupText(text);
     const compact = key.replace(/[\s\u3000]+/g, '');
-    return (
+    const hit =
       this.commonMap.get(key) ??
       this.commonNoWrapMap.get(compact) ??
       this.typeTextMap.get(key) ??
       this.typeTextNoWrapMap.get(compact) ??
-      text
-    );
+      null;
+
+    if (this.staticCache.size >= 4000) this.staticCache.clear();
+    this.staticCache.set(text, hit);
+    return hit ?? text;
   }
 }

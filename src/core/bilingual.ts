@@ -240,10 +240,16 @@ export class BilingualStore {
     rawText: string,
   ): { pair: BilingualPair; isExact: boolean; ratio: number } | null {
     if (typeof rawText !== 'string' || !rawText.trim()) return null;
+    if (this.byZh.size === 0 && this.currentStoryPairs.length === 0) return null;
     const norm = normalizeLookupText(stripLeadingMarker(rawText));
+    if (!norm) return null;
     const compact = compactKey(norm);
 
-    const exact = this.lookup(rawText);
+    const exact =
+      this.byZh.get(norm) ??
+      this.byJp.get(norm) ??
+      (compact ? this.byCompactZh.get(compact) ?? this.byCompactJp.get(compact) : undefined) ??
+      null;
     if (exact) {
       // Advance sequential cursor when an exact match belongs to currentStoryPairs
       const idx = this.currentStoryPairs.findIndex((e) => e.pair === exact);

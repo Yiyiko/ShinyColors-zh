@@ -42,6 +42,10 @@ export function compileTemplateCsv(
     .filter((r) => Boolean(r?.text && r?.trans))
     .sort((a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0));
 
+  // CSVs like title.csv explicitly tag regex rules with type="exp" and leave literal titles blank.
+  // Routing those blank-type literal rows into textMap turns 3,700+ linear regex scans into O(1) lookups.
+  const hasExplicitExpType = rows.some((r) => trimSpaces(r.type) === 'exp');
+
   const textMap = new Map<string, string>();
   const wordMap = new Map<string, string>();
   const reMap = new Map<string, string>();
@@ -64,7 +68,11 @@ export function compileTemplateCsv(
 
     if (!text || !trans) continue;
 
-    if (type === undefined || type === 'text') {
+    if (
+      type === undefined ||
+      type === 'text' ||
+      (hasExplicitExpType && type === '' && !text.includes('$'))
+    ) {
       if (!textMap.has(text)) textMap.set(text, trans);
     } else if (type === '' || type === 'exp') {
       const escaped = escapeTemplateLiteral(text);
@@ -117,7 +125,7 @@ export function compileTemplateCsv(
 }
 
 export class TemplateTextMatcher {
-  private cache = new Map<string, string>();
+  private cache = new Map<string, string | null>();
 
   constructor(private readonly dict: CompiledTemplateDict) {}
 
@@ -129,8 +137,10 @@ export class TemplateTextMatcher {
     const exact = this.dict.textMap.get(norm);
     if (exact !== undefined) return exact;
 
+    if (this.dict.expMap.size === 0) return input;
+
     const cached = this.cache.get(norm);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return cached === null ? input : cached;
 
     let result = norm;
     for (const [re, trans] of this.dict.expMap) {
@@ -154,11 +164,12 @@ export class TemplateTextMatcher {
       re.lastIndex = 0;
     }
 
+    if (this.cache.size >= 4000) this.cache.clear();
     if (result !== norm) {
-      if (this.cache.size > 4000) this.cache.clear();
       this.cache.set(norm, result);
       return result;
     }
+    this.cache.set(norm, null);
     return input;
   }
 

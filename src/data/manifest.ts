@@ -25,24 +25,35 @@ export async function loadManifest(options: {
   sources?: readonly string[];
   fetcher?: TextFetcher;
   timeoutMs?: number;
+  race?: boolean;
+  onBackgroundUpdate?: (loaded: LoadedManifest) => void;
 }): Promise<LoadedManifest> {
-  try {
+  const fetchRemote = async (): Promise<LoadedManifest> => {
     const res = await fetchWithFallback('manifest.json', {
       sources: options.sources,
       queryHash: String(Math.floor(Date.now() / 60_000)),
       timeoutMs: options.timeoutMs,
       fetcher: options.fetcher,
+      race: options.race,
     });
     const manifest = JSON.parse(res.text) as ManifestData;
     await options.cache.set(MANIFEST_CACHE_KEY, manifest.version, manifest);
     return { manifest, source: res.source, fromCache: false };
-  } catch (err) {
-    const cached = await options.cache.get<ManifestData>(MANIFEST_CACHE_KEY);
-    if (cached) {
-      return { manifest: cached.value, source: 'IndexedDB (offline fallback)', fromCache: true };
-    }
-    throw err;
+  };
+
+  // Stale-While-Revalidate: return cached manifest in ~0ms for instant startup,
+  // while refreshing in the background for next reload & fastest CDN discovery.
+  const cached = await options.cache.get<ManifestData>(MANIFEST_CACHE_KEY).catch(() => null);
+  if (cached?.value) {
+    void fetchRemote()
+      .then((fresh) => {
+        options.onBackgroundUpdate?.(fresh);
+      })
+      .catch(() => undefined);
+    return { manifest: cached.value, source: 'IndexedDB (SWR cache)', fromCache: true };
   }
+
+  return fetchRemote();
 }
 
 export async function loadCachedTextFile(
@@ -55,17 +66,24 @@ export async function loadCachedTextFile(
     timeoutMs?: number;
   },
 ): Promise<{ text: string; fromCache: boolean; source: string }> {
-  const cached = await options.cache.get<string>(relPath);
+  const cached = await options.cache.get<string>(relPath).catch(() => null);
   if (cached && cached.hash === expectedHash) {
     return { text: cached.value, fromCache: true, source: 'cache' };
   }
 
-  const res = await fetchWithFallback(relPath, {
-    sources: options.sources,
-    queryHash: expectedHash,
-    timeoutMs: options.timeoutMs,
-    fetcher: options.fetcher,
-  });
-  await options.cache.set(relPath, expectedHash, res.text);
-  return { text: res.text, fromCache: false, source: res.source };
+  try {
+    const res = await fetchWithFallback(relPath, {
+      sources: options.sources,
+      queryHash: expectedHash,
+      timeoutMs: options.timeoutMs,
+      fetcher: options.fetcher,
+    });
+    await options.cache.set(relPath, expectedHash, res.text);
+    return { text: res.text, fromCache: false, source: res.source };
+  } catch (err) {
+    if (cached && typeof cached.value === 'string' && cached.value.length > 0) {
+      return { text: cached.value, fromCache: true, source: 'cache (stale fallback)' };
+    }
+    throw err;
+  }
 }

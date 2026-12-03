@@ -10,7 +10,12 @@ import {
   type ManifestData,
   type StoryIndexTuple,
 } from './manifest';
-import { buildSourceList, type TextFetcher } from './sources';
+import {
+  buildSourceList,
+  readPreferredSource,
+  writePreferredSource,
+  type TextFetcher,
+} from './sources';
 
 export const CUSTOM_SOURCE_STORAGE_KEY = 'sczh:customSource';
 
@@ -49,6 +54,7 @@ export function writeCustomSource(url: string | null): void {
 export class DataRepository {
   readonly cache: DataCache;
   private readonly sources: string[];
+  private readonly hasCustomSource: boolean;
   private readonly fetcher?: TextFetcher;
   private readonly timeoutMs: number;
 
@@ -58,15 +64,19 @@ export class DataRepository {
   private pictureMapPromise: Promise<Map<string, string>> | null = null;
   private imageMapPromise: Promise<Map<string, ImageRule>> | null = null;
   private kvPromises = new Map<string, Promise<Map<string, string>>>();
+  private compactVoiceMapPromise: Promise<Map<string, string>> | null = null;
   private profileMapPromise: Promise<Map<string, Record<string, string>>> | null = null;
   private templatePromises = new Map<string, Promise<TemplateTextMatcher>>();
   private storyPromises = new Map<string, Promise<ParsedStoryCsv | null>>();
 
   constructor(options: DataRepositoryOptions = {}) {
     this.cache = options.cache ?? new IndexedDbCache();
-    this.sources = buildSourceList(options.customSource ?? readCustomSource());
+    const effectiveCustom = options.customSource !== undefined ? options.customSource : readCustomSource();
+    this.hasCustomSource = Boolean(effectiveCustom && /^https?:\/\//i.test(effectiveCustom.trim()));
+    this.sources = buildSourceList(effectiveCustom);
+    this.activeSource = !this.hasCustomSource ? readPreferredSource(this.sources) : null;
     this.fetcher = options.fetcher;
-    this.timeoutMs = options.timeoutMs ?? 8000;
+    this.timeoutMs = options.timeoutMs ?? 6000;
   }
 
   getSources(): readonly string[] {
@@ -81,12 +91,24 @@ export class DataRepository {
     if (!this.manifestPromise) {
       this.manifestPromise = loadManifest({
         cache: this.cache,
-        sources: this.sources,
+        sources: this.getOrderedSources(),
         fetcher: this.fetcher,
         timeoutMs: this.timeoutMs,
+        race: !this.hasCustomSource,
+        onBackgroundUpdate: (fresh) => {
+          if (/^https?:\/\//i.test(fresh.source)) {
+            this.activeSource = fresh.source;
+            if (!this.hasCustomSource) {
+              writePreferredSource(fresh.source);
+            }
+          }
+        },
       }).then((loaded) => {
         if (!loaded.fromCache && /^https?:\/\//i.test(loaded.source)) {
           this.activeSource = loaded.source;
+          if (!this.hasCustomSource) {
+            writePreferredSource(loaded.source);
+          }
         }
         return loaded;
       });
@@ -195,6 +217,28 @@ export class DataRepository {
     return this.getKeyValueMap('data/comm-story.csv', 'text', 'trans');
   }
 
+  async getCompactVoiceMap(): Promise<Map<string, string>> {
+    if (!this.compactVoiceMapPromise) {
+      this.compactVoiceMapPromise = (async () => {
+        const [typeTextMap, commStoryMap] = await Promise.all([
+          this.getTypeTextMap(),
+          this.getCommStoryMap(),
+        ]);
+        const compact = new Map<string, string>();
+        for (const [k, v] of typeTextMap) {
+          const c = k.replace(/[\s\u3000]+/g, '');
+          if (c && !compact.has(c)) compact.set(c, v);
+        }
+        for (const [k, v] of commStoryMap) {
+          const c = k.replace(/[\s\u3000]+/g, '');
+          if (c && !compact.has(c)) compact.set(c, v);
+        }
+        return compact;
+      })().catch(() => new Map<string, string>());
+    }
+    return this.compactVoiceMapPromise;
+  }
+
   getNameMap(): Promise<Map<string, string>> {
     return this.getKeyValueMap('data/name.csv', 'name', 'trans');
   }
@@ -294,11 +338,14 @@ export class DataRepository {
 
   async clearCache(): Promise<void> {
     await this.cache.clear();
+    writePreferredSource(null);
+    this.activeSource = null;
     this.manifestPromise = null;
     this.storyIndexPromise = null;
     this.pictureMapPromise = null;
     this.imageMapPromise = null;
     this.kvPromises.clear();
+    this.compactVoiceMapPromise = null;
     this.profileMapPromise = null;
     this.templatePromises.clear();
     this.storyPromises.clear();

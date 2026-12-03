@@ -39,7 +39,6 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
 
   const origLoad = mod.load;
   const showHints = ctx.showStoryHints ?? true;
-  let compactVoiceMap: Map<string, string> | null = null;
 
   mod.load = async function (rawPath: string, ...rest: unknown[]) {
     const res = await origLoad.call(this, rawPath, ...rest);
@@ -51,23 +50,13 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
     // Intercept prelude/local-master home screen voice JSONs loaded via SCENARIO.load
     if (isMypageVoiceJsonPath(rawPath)) {
       try {
-        const [typeTextMap, commMap, nameMap, idolNameMap] = await Promise.all([
+        const [typeTextMap, commMap, compactVoiceMap, nameMap, idolNameMap] = await Promise.all([
           ctx.repo.getTypeTextMap(),
           ctx.repo.getCommStoryMap(),
+          ctx.repo.getCompactVoiceMap(),
           ctx.repo.getNameMap(),
           ctx.repo.getIdolNameMap(),
         ]);
-        if (!compactVoiceMap && (typeTextMap.size > 0 || commMap.size > 0)) {
-          compactVoiceMap = new Map<string, string>();
-          for (const [k, v] of typeTextMap) {
-            const c = k.replace(/[\s\u3000]+/g, '');
-            if (c && !compactVoiceMap.has(c)) compactVoiceMap.set(c, v);
-          }
-          for (const [k, v] of commMap) {
-            const c = k.replace(/[\s\u3000]+/g, '');
-            if (c && !compactVoiceMap.has(c)) compactVoiceMap.set(c, v);
-          }
-        }
         const spMap = new Map<string, string>(nameMap);
         for (const [k, v] of idolNameMap) {
           const pk = k.split(/\s+/);
@@ -84,7 +73,7 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
           const raw = rec.comment as string;
           const norm = normalizeLookupText(raw);
           const compact = norm.replace(/[\s\u3000]+/g, '');
-          const hit = typeTextMap.get(norm) ?? commMap.get(norm) ?? compactVoiceMap?.get(compact);
+          const hit = typeTextMap.get(norm) ?? commMap.get(norm) ?? compactVoiceMap.get(compact);
           if (hit) {
             rec.comment = hit;
           } else {
@@ -98,7 +87,10 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
 
         if (missedNodes.length > 0 && ctx.translator?.isVoiceTranslationEnabled()) {
           try {
-            const mtMap = await ctx.translator.translateVoices(missedNodes.map((m) => m.norm));
+            const mtMap = await ctx.translator.translateVoices(
+              missedNodes.map((m) => m.norm),
+              { budgetMs: 2500 },
+            );
             for (const { rec, norm } of missedNodes) {
               const trans = mtMap.get(norm);
               if (trans) rec.comment = trans;

@@ -135,6 +135,7 @@ async function bootstrap(): Promise<void> {
     appBundle: reqRes.appBundle,
     ezgFallback: capturedEzg,
     extraHints: loadedManifest?.manifest.moduleHints,
+    names: ['AOBA', 'SCENARIO', 'PHRASE', 'WEBP'],
   });
   diag.setEzgBoot({
     ezg: (capturedEzg ?? (modules.AOBA?.value as Record<string, unknown> | null)) ?? null,

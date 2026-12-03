@@ -27,6 +27,26 @@ export interface LocateOptions {
   ezgFallback?: Record<string, unknown> | null;
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
   extraHints?: Partial<Record<ModuleName, number[]>>;
+  /** Optional subset of modules to locate (avoids scanning unused modules during startup). */
+  names?: readonly ModuleName[];
+}
+
+function getDefaultStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // Fallback to sessionStorage
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  } catch {
+    // Ignore restricted storage
+  }
+  return null;
+}
+
+function matchesFactorySourceHints(src: string, hints: readonly (string | RegExp)[]): boolean {
+  return hints.every((hint) => (typeof hint === 'string' ? src.includes(hint) : hint.test(src)));
 }
 
 function getCacheKey(appBundle?: string | null): string {
@@ -111,11 +131,7 @@ export function locateModule<T = unknown>(
   }
 
   const storage =
-    options.storage !== undefined
-      ? options.storage
-      : typeof sessionStorage !== 'undefined'
-        ? sessionStorage
-        : null;
+    options.storage !== undefined ? options.storage : getDefaultStorage();
 
   const cache = readCache(storage, options.appBundle);
 
@@ -169,13 +185,127 @@ export function locateModule<T = unknown>(
   return { name, id: null, value: null, source: 'not-found' };
 }
 
+function locateFastStages<T = unknown>(
+  req: WebpackRequire | null,
+  sig: ModuleSignature,
+  options: LocateOptions,
+  cache: Record<string, string>,
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+): LocateResult<T> | null {
+  const name = sig.name;
+  if (name === 'AOBA' && options.ezgFallback && sig.matchExports(options.ezgFallback)) {
+    return {
+      name,
+      id: 'window.ezg',
+      value: sig.extract(options.ezgFallback) as T,
+      source: 'ezg-boot',
+    };
+  }
+
+  if (!req) {
+    return { name, id: null, value: null, source: 'not-found' };
+  }
+
+  // 1. Cached module ID for current app bundle
+  const cachedId = cache[name];
+  if (cachedId) {
+    const mod = tryIdWithFactoryGuard(req, cachedId, sig);
+    if (mod) {
+      return { name, id: cachedId, value: sig.extract(mod) as T, source: 'session-cache' };
+    }
+  }
+
+  // 2. Hint IDs
+  const hintIds = [...(options.extraHints?.[name] ?? []), ...sig.hintIds];
+  for (const id of hintIds) {
+    const mod = tryIdWithFactoryGuard(req, id, sig);
+    if (mod) {
+      const strId = String(id);
+      cache[name] = strId;
+      writeCache(storage, options.appBundle, cache);
+      return { name, id: strId, value: sig.extract(mod) as T, source: 'hint' };
+    }
+  }
+
+  // 3. Already-loaded webpack cache `req.c`
+  if (req.c) {
+    for (const id of Object.keys(req.c)) {
+      const entry = req.c[id];
+      if (entry && sig.matchExports(entry.exports)) {
+        cache[name] = id;
+        writeCache(storage, options.appBundle, cache);
+        return { name, id, value: sig.extract(entry.exports) as T, source: 'loaded-cache' };
+      }
+    }
+  }
+
+  return null;
+}
+
 export function locateAllModules(
   req: WebpackRequire | null,
   options: LocateOptions = {},
 ): Record<ModuleName, LocateResult> {
   const results = {} as Record<ModuleName, LocateResult>;
+  const targetSet = options.names ? new Set<ModuleName>(options.names) : null;
+  const storage = options.storage !== undefined ? options.storage : getDefaultStorage();
+  const cache = readCache(storage, options.appBundle);
+  const unresolved: ModuleSignature[] = [];
+
   for (const sig of MODULE_SIGNATURES) {
-    results[sig.name] = locateModule(req, sig.name, options);
+    if (targetSet && !targetSet.has(sig.name)) {
+      results[sig.name] = { name: sig.name, id: null, value: null, source: 'not-found' };
+      continue;
+    }
+    const fast = locateFastStages(req, sig, options, cache, storage);
+    if (fast) {
+      results[sig.name] = fast;
+    } else {
+      unresolved.push(sig);
+    }
   }
+
+  // Single-pass factory scan across `req.m` so each webpack factory is stringified at most once
+  if (req?.m && unresolved.length > 0) {
+    const pending = new Set<ModuleSignature>(unresolved);
+    let cacheDirty = false;
+    for (const id of Object.keys(req.m)) {
+      if (pending.size === 0) break;
+      const factory = req.m[id];
+      if (typeof factory !== 'function') continue;
+      let src: string;
+      try {
+        src = Function.prototype.toString.call(factory);
+      } catch {
+        continue;
+      }
+      for (const sig of Array.from(pending)) {
+        if (!matchesFactorySourceHints(src, sig.factoryHints)) continue;
+        const loaded = safeRequire(req, id);
+        if (sig.matchExports(loaded)) {
+          cache[sig.name] = id;
+          cacheDirty = true;
+          results[sig.name] = {
+            name: sig.name,
+            id,
+            value: sig.extract(loaded),
+            source: 'factory-scan',
+          };
+          pending.delete(sig);
+        }
+      }
+    }
+    if (cacheDirty) {
+      writeCache(storage, options.appBundle, cache);
+    }
+    for (const sig of pending) {
+      results[sig.name] = { name: sig.name, id: null, value: null, source: 'not-found' };
+    }
+  } else {
+    for (const sig of unresolved) {
+      results[sig.name] = { name: sig.name, id: null, value: null, source: 'not-found' };
+    }
+  }
+
   return results;
 }

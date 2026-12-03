@@ -282,6 +282,7 @@ export async function translateWithCaiyun(options: ProviderTranslateOptions): Pr
 export async function translateWithFreeGoogle(options: ProviderTranslateOptions): Promise<string[]> {
   const { config, lines } = options;
   const http = options.http ?? defaultMtHttpClient;
+  const tierTimeoutMs = Math.min(config.timeoutMs, 8000);
   const errors: string[] = [];
 
   // Tier 1: clients5.google.com multi-q POST (native JSON array, 1-to-1 line alignment)
@@ -296,7 +297,7 @@ export async function translateWithFreeGoogle(options: ProviderTranslateOptions)
         headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
         body,
         anonymous: true,
-        timeoutMs: config.timeoutMs,
+        timeoutMs: tierTimeoutMs,
       });
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`HTTP ${res.status}`);
@@ -326,7 +327,7 @@ export async function translateWithFreeGoogle(options: ProviderTranslateOptions)
         headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
         body: `q=${encodeURIComponent(queryText)}`,
         anonymous: true,
-        timeoutMs: config.timeoutMs,
+        timeoutMs: tierTimeoutMs,
       });
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`HTTP ${res.status}`);
@@ -391,7 +392,7 @@ export async function translateWithFreeGoogle(options: ProviderTranslateOptions)
       }
       const queryText = batchIdx.length === 1 ? lines[batchIdx[0]].text : parts.join('\n');
       const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(queryText)}&langpair=ja|zh-CN`;
-      const res = await http({ url, method: 'GET', anonymous: true, timeoutMs: config.timeoutMs });
+      const res = await http({ url, method: 'GET', anonymous: true, timeoutMs: tierTimeoutMs });
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`HTTP ${res.status}`);
       }

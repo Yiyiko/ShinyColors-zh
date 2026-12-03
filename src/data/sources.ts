@@ -56,6 +56,75 @@ export function buildSourceList(customSource?: string | null): string[] {
   return list;
 }
 
+export const PREFERRED_SOURCE_STORAGE_KEY = 'sczh:preferredSource:v1';
+const PREFERRED_SOURCE_TTL_MS = 6 * 60 * 60 * 1000;
+
+export function readPreferredSource(allowedSources: readonly string[]): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(PREFERRED_SOURCE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { url?: string; savedAt?: number };
+    if (
+      typeof parsed.url === 'string' &&
+      typeof parsed.savedAt === 'number' &&
+      Date.now() - parsed.savedAt <= PREFERRED_SOURCE_TTL_MS &&
+      allowedSources.includes(parsed.url)
+    ) {
+      return parsed.url;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+export function writePreferredSource(url: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (!url) {
+      localStorage.removeItem(PREFERRED_SOURCE_STORAGE_KEY);
+    } else {
+      localStorage.setItem(
+        PREFERRED_SOURCE_STORAGE_KEY,
+        JSON.stringify({ url, savedAt: Date.now() }),
+      );
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function firstFulfilled<T>(promises: readonly Promise<T>[]): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (promises.length === 0) {
+      reject(new Error('No data sources configured'));
+      return;
+    }
+    const errors: string[] = new Array(promises.length);
+    let settled = false;
+    let remaining = promises.length;
+
+    promises.forEach((p, idx) => {
+      p.then(
+        (val) => {
+          if (!settled) {
+            settled = true;
+            resolve(val);
+          }
+        },
+        (err) => {
+          errors[idx] = err instanceof Error ? err.message : String(err);
+          remaining -= 1;
+          if (remaining === 0 && !settled) {
+            reject(new Error(errors.join('; ')));
+          }
+        },
+      );
+    });
+  });
+}
+
 export async function fetchWithFallback(
   relPath: string,
   options: {
@@ -63,12 +132,33 @@ export async function fetchWithFallback(
     queryHash?: string;
     timeoutMs?: number;
     fetcher?: TextFetcher;
+    race?: boolean;
   } = {},
 ): Promise<FetchTextResult> {
   const sources = options.sources ?? DATA_SOURCES;
-  const timeoutMs = options.timeoutMs ?? 8000;
+  const timeoutMs = options.timeoutMs ?? 6000;
   const fetcher = options.fetcher ?? defaultTextFetcher;
   const suffix = options.queryHash ? `?v=${encodeURIComponent(options.queryHash)}` : '';
+
+  if (options.race && sources.length > 1) {
+    try {
+      return await firstFulfilled(
+        sources.map(async (source) => {
+          const url = joinUrl(source, relPath) + suffix;
+          try {
+            const text = await fetcher(url, timeoutMs);
+            return { source, url, text };
+          } catch (err) {
+            throw new Error(`${source}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }),
+      );
+    } catch (err) {
+      throw new Error(
+        `All data sources failed for "${relPath}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   const errors: string[] = [];
   for (const source of sources) {

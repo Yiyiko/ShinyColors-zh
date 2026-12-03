@@ -27,4 +27,22 @@ describe('PIXI text matcher with typewriter protection', () => {
     clock += 6000;
     expect(matcher.translateStaticText('今')).toBe('错误静态替换');
   });
+
+  it('skips pure numeric counters while keeping ASCII dictionary entries (CV., Landing Point) working', () => {
+    const matcher = new PixiTextMatcher({
+      commonMap: new Map([['CV.', '配音.']]),
+      typeTextMap: new Map([['Landing Point', '着陆点']]),
+    });
+
+    expect(matcher.translateStaticText('12,345')).toBe('12,345');
+    expect(matcher.translateStaticText('56%')).toBe('56%');
+    expect(matcher.translateStaticText('20/20')).toBe('20/20');
+    expect(matcher.translateStaticText('CV.')).toBe('配音.');
+    expect(matcher.translateStaticText('Landing Point')).toBe('着陆点');
+    // Repeated lookup uses cache cleanly
+    expect(matcher.translateStaticText('CV.')).toBe('配音.');
+
+    matcher.setDictionaries(new Map([['CV.', 'CV：']]), new Map());
+    expect(matcher.translateStaticText('CV.')).toBe('CV：');
+  });
 });

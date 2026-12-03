@@ -31,6 +31,9 @@ export {
   buildSourceList,
   defaultTextFetcher,
   fetchWithFallback,
+  PREFERRED_SOURCE_STORAGE_KEY,
+  readPreferredSource,
+  writePreferredSource,
   type FetchTextResult,
   type TextFetcher,
 } from './sources';
