@@ -3,6 +3,7 @@ import {
   applyStoryTranslation,
   BilingualStore,
   computeInBoxLayout,
+  computeScaledTypewriterIntervalMs,
   estimateTextWidth,
   STORY_TAG_MARKER,
 } from '../src/core';
@@ -278,7 +279,7 @@ describe('Bilingual subtitle core & Pixi hook integration', () => {
       expect.objectContaining({
         jp: '毎月テーマを決めて講師を呼ぶ番組だから\n灯織がアシスタントをするのは4回になる',
       }),
-      1,
+      false,
     );
 
     // Switch to Plan 3 (in-box) -> sibling JP text created & shown immediately!
@@ -293,146 +294,162 @@ describe('Bilingual subtitle core & Pixi hook integration', () => {
     expect(mockOverlay.showPair).toHaveBeenCalledTimes(2);
   });
 
-  it('tracks secondary JP monotonically by main text ratio without re-mutating aux.style and never hijacks nameplates', async () => {
-    const bilingual = new BilingualStore({ initialConfig: { mode: 'in-box' } });
-    bilingual.beginStory();
-    bilingual.registerPair(
-      '番組プロデューサーも、完璧になんでもやれることを求めているわけじゃないよ',
-      '节目制作人也并不是要求你什么都能做到完美',
-      '制作人',
-    );
-    bilingual.registerPair(
-      '撮影スタッフも参加者も安心できるよ',
-      '这样不管是拍摄人员还是参与者都能安心',
-      '灯织',
-    );
+  it('advances per-target JP timer smoothly without flicker, resists fade-in/nameplate interference, and never hijacks nameplates', async () => {
+    vi.useFakeTimers();
+    try {
+      const bilingual = new BilingualStore({
+        initialConfig: { mode: 'in-box', typewriterCps: 10, syncDurationToMain: false },
+      });
+      bilingual.beginStory();
+      bilingual.registerPair(
+        '番組プロデューサーも、完璧になんでもやれることを求めているわけじゃないよ',
+        '节目制作人也并不是要求你什么都能做到完美',
+        '制作人',
+      );
+      bilingual.registerPair(
+        '撮影スタッフも参加者も安心できるよ',
+        '这样不管是拍摄人员还是参与者都能安心',
+        '灯织',
+      );
 
-    const overlayRatios: number[] = [];
-    const mockOverlay = {
-      showPair: vi.fn((_p, ratio = 1) => overlayRatios.push(Number(ratio))),
-      hide: vi.fn(),
-      syncPosition: vi.fn(),
-    } as unknown as BilingualOverlay;
+      const overlayAnimateFlags: boolean[] = [];
+      const mockOverlay = {
+        showPair: vi.fn((_p, animate = false) => overlayAnimateFlags.push(Boolean(animate))),
+        hide: vi.fn(),
+        syncPosition: vi.fn(),
+      } as unknown as BilingualOverlay;
 
-    const children: FakeTypewriterText[] = [];
-    const parent = {
-      visible: true,
-      alpha: 1,
-      addChild: (c: FakeTypewriterText) => {
-        children.push(c);
-        return c;
-      },
-    };
+      const children: FakeTypewriterText[] = [];
+      const parent = {
+        visible: true,
+        alpha: 1,
+        addChild: (c: FakeTypewriterText) => {
+          children.push(c);
+          return c;
+        },
+      };
 
-    let auxStyleWrites = 0;
-    class FakeTypewriterText {
-      _text = '';
-      text = '';
-      x = 104;
-      y = 660;
-      visible = true;
-      alpha = 1;
-      parent = parent;
-      style: Record<string, unknown>;
+      let auxStyleWrites = 0;
+      class FakeTypewriterText {
+        _text = '';
+        text = '';
+        x = 104;
+        y = 660;
+        visible = true;
+        alpha = 1;
+        parent = parent;
+        style: Record<string, unknown>;
 
-      constructor(text = '', style: Record<string, unknown> = {}) {
-        this.text = text;
-        this._text = text;
-        const rawStyle: Record<string, unknown> = { fontSize: 28, lineHeight: 38, ...style };
-        this.style = new Proxy(rawStyle, {
-          set(obj, prop, val) {
-            if (children.includes(selfRef)) auxStyleWrites += 1;
-            obj[prop as string] = val;
-            return true;
-          },
-        });
-        const selfRef = this;
+        constructor(text = '', style: Record<string, unknown> = {}) {
+          this.text = text;
+          this._text = text;
+          const rawStyle: Record<string, unknown> = { fontSize: 28, lineHeight: 38, ...style };
+          this.style = new Proxy(rawStyle, {
+            set(obj, prop, val) {
+              if (children.includes(selfRef)) auxStyleWrites += 1;
+              obj[prop as string] = val;
+              return true;
+            },
+          });
+          const selfRef = this;
+        }
+
+        typeText(text: string): string {
+          this.text = text;
+          this._text = text;
+          return text;
+        }
+
+        updateText(): void {
+          // noop
+        }
       }
 
-      typeText(text: string): string {
-        this.text = text;
-        this._text = text;
-        return text;
-      }
+      const ctx = {
+        modules: { AOBA: { value: { Text: FakeTypewriterText }, id: 1, source: 'test' } },
+        repo: {
+          getCommonTextMap: async () => new Map<string, string>(),
+          getTypeTextMap: async () => new Map<string, string>(),
+          getIdolNameMap: async () => new Map<string, string>(),
+        },
+        diag: new DiagnosticsStore(),
+        editor: new StoryEditorStore(),
+        bilingual,
+        bilingualOverlay: mockOverlay,
+      } as unknown as HookContext;
 
-      updateText(): void {
-        // noop
-      }
+      await installTextHook(ctx);
+
+      // 1. Nameplate regression: untagged 4+ char speaker name that prefixes a story line MUST NEVER be hijacked
+      const nameplate = new FakeTypewriterText();
+      nameplate.y = 580;
+      nameplate._text = '节目制作人';
+      nameplate.updateText();
+      expect(children).toHaveLength(0);
+      expect(nameplate.y).toBe(580);
+      expect(nameplate.style.fontSize).toBe(28);
+
+      // 2. Dialog completes sentence 1
+      const dialog = new FakeTypewriterText();
+      dialog._text = `${STORY_TAG_MARKER}节目制作人也并不是要求你什么都能做到完美`;
+      dialog.updateText();
+      expect(children).toHaveLength(1);
+      expect(children[0].text).toContain('番組プロデューサーも');
+
+      // 3. Sentence 2 starts while dialog is momentarily fading in (alpha=0) and nameplate updates concurrently
+      dialog.alpha = 0;
+      dialog._text = `${STORY_TAG_MARKER}这`;
+      dialog.updateText();
+      const styleWritesAfterInit = auxStyleWrites;
+      expect(children[0].text).toBe(`${STORY_TAG_MARKER}撮`);
+
+      // Unrelated nameplate typeText + transient fade-in alpha=0 must NOT freeze timer at char 1
+      nameplate._text = '灯织';
+      nameplate.updateText();
+      nameplate.typeText('灯织');
+      vi.advanceTimersByTime(100);
+      dialog.alpha = 1;
+      dialog._text = `${STORY_TAG_MARKER}这样`;
+      dialog.updateText();
+      expect(children[0].text).toBe(`${STORY_TAG_MARKER}撮影`);
+      expect(auxStyleWrites).toBe(styleWritesAfterInit);
+
+      // Subsequent ticks keep advancing cleanly with zero style mutations (zero flicker)
+      vi.advanceTimersByTime(100 * 4);
+      expect(children[0].text).toBe(`${STORY_TAG_MARKER}撮影スタッフ`);
+      expect(auxStyleWrites).toBe(styleWritesAfterInit);
+
+      // Skipping directly to full sentence completes JP cleanly
+      dialog._text = `${STORY_TAG_MARKER}这样不管是拍摄人员还是参与者都能安心`;
+      dialog.updateText();
+      expect(children[0].text).toBe(`${STORY_TAG_MARKER}撮影スタッフも参加者も安心できるよ`);
+      expect(auxStyleWrites).toBe(styleWritesAfterInit);
+
+      // Plan 4A passes animate=true when sentence begins typing
+      bilingual.updateConfig({ mode: 'float-jp' });
+      overlayAnimateFlags.length = 0;
+      dialog._text = `${STORY_TAG_MARKER}这样不管`;
+      dialog.updateText();
+      expect(overlayAnimateFlags).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
     }
+  });
 
-    const ctx = {
-      modules: { AOBA: { value: { Text: FakeTypewriterText }, id: 1, source: 'test' } },
-      repo: {
-        getCommonTextMap: async () => new Map<string, string>(),
-        getTypeTextMap: async () => new Map<string, string>(),
-        getIdolNameMap: async () => new Map<string, string>(),
-      },
-      diag: new DiagnosticsStore(),
-      editor: new StoryEditorStore(),
-      bilingual,
-      bilingualOverlay: mockOverlay,
-    } as unknown as HookContext;
-
-    await installTextHook(ctx);
-
-    // 1. Nameplate regression: untagged 4+ char speaker name that prefixes a story line MUST NEVER be hijacked
-    const nameplate = new FakeTypewriterText();
-    nameplate.y = 580;
-    nameplate._text = '节目制作人';
-    nameplate.updateText();
-    expect(children).toHaveLength(0);
-    expect(nameplate.y).toBe(580);
-    expect(nameplate.style.fontSize).toBe(28);
-
-    // 2. Dialog starts sentence 1 (story-tagged) and completes
-    const dialog = new FakeTypewriterText();
-    dialog._text = `${STORY_TAG_MARKER}节目制作人也并不是要求你什么都能做到完美`;
-    dialog.updateText();
-    expect(children).toHaveLength(1);
-    expect(children[0].text).toContain('番組プロデューサーも');
-
-    // 3. Sentence 2 starts typing char by char while nameplate updates concurrently
-    nameplate._text = '灯织';
-    nameplate.updateText();
-    nameplate.typeText('灯织'); // unrelated typeText must NOT reset dialog's session
-    expect(nameplate.y).toBe(580);
-    expect(children).toHaveLength(1);
-
-    // Frame 1 of sentence 2
-    dialog._text = `${STORY_TAG_MARKER}这`;
-    dialog.updateText();
-    const styleWritesAfterInit = auxStyleWrites;
-    expect(children[0].text).toBe(`${STORY_TAG_MARKER}撮`);
-
-    // Mid-sentence frames advance JP proportionally in lockstep without EVER re-writing aux.style (zero flicker)
-    dialog._text = `${STORY_TAG_MARKER}这样不管是拍摄人员`;
-    dialog.updateText();
-    const midLen = children[0].text.slice(STORY_TAG_MARKER.length).length;
-    expect(midLen).toBeGreaterThan(1);
-    expect(midLen).toBeLessThan('撮影スタッフも参加者も安心できるよ'.length);
-    expect(auxStyleWrites).toBe(styleWritesAfterInit);
-
-    // Unrelated nameplate typeText mid-sentence must NOT freeze or reset JP progress
-    nameplate.typeText('灯织');
-    dialog._text = `${STORY_TAG_MARKER}这样不管是拍摄人员还是参`;
-    dialog.updateText();
-    const laterLen = children[0].text.slice(STORY_TAG_MARKER.length).length;
-    expect(laterLen).toBeGreaterThan(midLen);
-    expect(auxStyleWrites).toBe(styleWritesAfterInit);
-
-    // Skipping or reaching full Chinese completes JP immediately on the same frame
-    dialog._text = `${STORY_TAG_MARKER}这样不管是拍摄人员还是参与者都能安心`;
-    dialog.updateText();
-    expect(children[0].text).toBe(`${STORY_TAG_MARKER}撮影スタッフも参加者も安心できるよ`);
-    expect(auxStyleWrites).toBe(styleWritesAfterInit);
-
-    // Plan 4A receives numeric proportional ratios directly
-    bilingual.updateConfig({ mode: 'float-jp' });
-    overlayRatios.length = 0;
-    dialog._text = `${STORY_TAG_MARKER}这样不管`;
-    dialog.updateText();
-    expect(overlayRatios).toHaveLength(1);
-    expect(overlayRatios[0]).toBeGreaterThan(0);
-    expect(overlayRatios[0]).toBeLessThan(1);
+  it('scales secondary typewriter interval proportionally so total duration matches main text', () => {
+    // Main: 10 chars * 60ms = 600ms total
+    // Longer JP (20 chars) -> 600 / 20 = 30ms/char; Shorter JP (5 chars) -> 600 / 5 = 120ms/char
+    const longJpMs = computeScaledTypewriterIntervalMs({
+      mainText: '一二三四五六七八九十',
+      secondaryText: 'あいうえおかきくけこさしすせそたちつてと',
+      mainMsPerChar: 60,
+    });
+    const shortJpMs = computeScaledTypewriterIntervalMs({
+      mainText: '一二三四五六七八九十',
+      secondaryText: 'あいうえお',
+      mainMsPerChar: 60,
+    });
+    expect(longJpMs).toBe(30);
+    expect(shortJpMs).toBe(120);
   });
 });

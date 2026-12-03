@@ -293,7 +293,7 @@ export class BilingualSettingsPanel {
           <button type="button" class="btn" id="bi-close">关闭</button>
         </div>
         <div class="note">
-          全部设置<b>即时保存并实时生效</b>（无需刷新页面），双语逐字按主台词显示比例自动同步且不污染文本履历（Log）。隐藏对话框或退出剧情时字幕自动消失。
+          全部设置<b>即时保存并实时生效</b>（无需刷新页面），且不污染游戏内置文本履历（Log）。隐藏对话框或退出剧情时字幕自动消失。
         </div>
 
         <div class="mode-grid">${cardsHtml}</div>
@@ -307,6 +307,11 @@ export class BilingualSettingsPanel {
         <div id="bi-preview-wrap">${this.renderPreviewHtml(cfg)}</div>
 
         <div class="controls">
+          <div class="slider-row" style="${cfg.syncDurationToMain ? 'opacity:0.55;' : ''}">
+            <span>自定义打字速度（慢→快）</span>
+            <input type="range" id="bi-cps" min="5" max="60" step="1" value="${cfg.typewriterCps}" ${cfg.syncDurationToMain ? 'disabled' : ''} />
+            <span class="val" id="bi-cps-val">${cfg.syncDurationToMain ? '等比例' : `${cfg.typewriterCps}字/秒`}</span>
+          </div>
           <div class="slider-row">
             <span>方案 3 · 日文字号比例</span>
             <input type="range" id="bi-jp-scale" min="50" max="85" step="1" value="${Math.round(cfg.inBoxJpScale * 100)}" />
@@ -333,6 +338,10 @@ export class BilingualSettingsPanel {
             <span class="val" id="bi-opacity-val">${Math.round(cfg.overlayOpacity * 100)}%</span>
           </div>
           <div class="checks">
+            <label class="chk">
+              <input type="checkbox" id="bi-sync-duration" ${cfg.syncDurationToMain ? 'checked' : ''} />
+              按主台词时长等比例缩放日文打印时间（关闭后用上方自定义速度）
+            </label>
             <label class="chk">
               <input type="checkbox" id="bi-show-copy" ${cfg.showCopyButton ? 'checked' : ''} />
               悬浮日文条显示“复制”按钮
@@ -396,11 +405,18 @@ export class BilingualSettingsPanel {
       });
     };
 
+    bindSlider('bi-cps', 'bi-cps-val', '字/秒', (n) => ({ typewriterCps: n }));
     bindSlider('bi-jp-scale', 'bi-jp-scale-val', '%', (n) => ({ inBoxJpScale: n / 100 }));
     bindSlider('bi-cn-scale', 'bi-cn-scale-val', '%', (n) => ({ inBoxCnScale: n / 100 }));
     bindSlider('bi-float-jp-size', 'bi-float-jp-val', 'px', (n) => ({ floatJpFontSize: n }));
     bindSlider('bi-bottom-cn-size', 'bi-bottom-cn-val', 'px', (n) => ({ bottomCnFontSize: n }));
     bindSlider('bi-opacity', 'bi-opacity-val', '%', (n) => ({ overlayOpacity: n / 100 }));
+
+    const syncDurChk = this.shadow.getElementById('bi-sync-duration') as HTMLInputElement | null;
+    syncDurChk?.addEventListener('change', () => {
+      this.store.updateConfig({ syncDurationToMain: syncDurChk.checked });
+      this.render();
+    });
 
     const copyChk = this.shadow.getElementById('bi-show-copy') as HTMLInputElement | null;
     copyChk?.addEventListener('change', () => {

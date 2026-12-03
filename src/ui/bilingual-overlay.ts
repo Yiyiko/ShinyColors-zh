@@ -2,6 +2,8 @@ import {
   type BilingualConfig,
   type BilingualPair,
   type BilingualStore,
+  computeScaledTypewriterIntervalMs,
+  getTypewriterIntervalMs,
 } from '../core/bilingual';
 
 function escapeHtml(text: string): string {
@@ -52,6 +54,7 @@ export class BilingualOverlay {
   private renderedMode: string | null = null;
   private currentPair: BilingualPair | null = null;
   private revealedCount = Number.MAX_SAFE_INTEGER;
+  private typeTimer: ReturnType<typeof setInterval> | null = null;
   private dismissedForCurrent = false;
   private visible = false;
   private unsubscribe: (() => void) | null = null;
@@ -62,49 +65,88 @@ export class BilingualOverlay {
     this.unsubscribe = this.store.subscribe(() => {
       this.dismissedForCurrent = false;
       this.renderedMode = null;
+      this.stopTypeTimer();
       this.revealedCount = Number.MAX_SAFE_INTEGER;
       this.render();
     });
   }
 
-  /**
-   * Displays a bilingual pair in the DOM overlay, monotonically advancing revealed characters
-   * directly in lockstep with the main text's `progress` ratio (0..1) without rebuilding the DOM.
-   */
-  showPair(pair: BilingualPair, progress = 1): void {
-    const cfg = this.store.getConfig();
-    const fullText = cfg.mode === 'float-jp' ? pair.jp : pair.zh;
-    const totalChars = Array.from(fullText).length;
-    const desiredCount =
-      progress >= 0.995
-        ? totalChars
-        : progress <= 0
-          ? 0
-          : Math.max(1, Math.min(totalChars, Math.ceil(totalChars * progress)));
+  private stopTypeTimer(): void {
+    if (this.typeTimer) {
+      clearInterval(this.typeTimer);
+      this.typeTimer = null;
+    }
+  }
 
+  /**
+   * Displays a bilingual pair in the DOM overlay.
+   * When `animate` is true on a new pair, starts an independent smooth one-way typewriter
+   * from character 1 (never re-triggering or flickering on subsequent frames of the same pair).
+   */
+  showPair(pair: BilingualPair, animate = false, mainMsPerChar?: number): void {
+    const cfg = this.store.getConfig();
     const same =
       this.currentPair &&
       this.currentPair.jp === pair.jp &&
       this.currentPair.zh === pair.zh;
 
     if (same && this.visible && this.renderedMode === cfg.mode) {
-      if (desiredCount > this.revealedCount) {
-        this.revealedCount = desiredCount;
-        if (this.textEl) {
-          this.textEl.innerHTML = formatProgressiveHtml(fullText, this.revealedCount);
-        }
-      }
+      // Same sentence still active: do not reset or flicker; let independent timer finish smoothly
       return;
     }
 
+    this.stopTypeTimer();
     this.currentPair = pair;
     this.dismissedForCurrent = false;
     this.visible = true;
-    this.revealedCount = desiredCount;
-    this.render();
+
+    const mainText = cfg.mode === 'float-jp' ? pair.zh : pair.jp;
+    const fullText = cfg.mode === 'float-jp' ? pair.jp : pair.zh;
+    const totalChars = Array.from(fullText).length;
+
+    if (animate && totalChars > 1 && typeof setInterval !== 'undefined') {
+      const intervalMs = cfg.syncDurationToMain
+        ? computeScaledTypewriterIntervalMs({
+            mainText,
+            secondaryText: fullText,
+            mainMsPerChar,
+            fallbackCps: cfg.typewriterCps,
+          })
+        : getTypewriterIntervalMs(cfg.typewriterCps);
+      this.revealedCount = 1;
+      this.render();
+      this.typeTimer = setInterval(() => {
+        if (!this.visible || this.dismissedForCurrent || !this.currentPair) {
+          this.stopTypeTimer();
+          return;
+        }
+        this.revealedCount += 1;
+        if (this.textEl) {
+          this.textEl.innerHTML = formatProgressiveHtml(fullText, this.revealedCount);
+        }
+        if (this.revealedCount >= totalChars) {
+          this.stopTypeTimer();
+        }
+      }, intervalMs);
+    } else {
+      this.revealedCount = Number.MAX_SAFE_INTEGER;
+      this.render();
+    }
+  }
+
+  finishTyping(): void {
+    this.stopTypeTimer();
+    if (!this.currentPair) return;
+    this.revealedCount = Number.MAX_SAFE_INTEGER;
+    const cfg = this.store.getConfig();
+    const fullText = cfg.mode === 'float-jp' ? this.currentPair.jp : this.currentPair.zh;
+    if (this.textEl) {
+      this.textEl.innerHTML = formatProgressiveHtml(fullText, this.revealedCount);
+    }
   }
 
   hide(): void {
+    this.stopTypeTimer();
     this.visible = false;
     if (this.host) {
       this.host.style.display = 'none';
@@ -123,6 +165,7 @@ export class BilingualOverlay {
   }
 
   destroy(): void {
+    this.stopTypeTimer();
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.resizeHandler && typeof window !== 'undefined') {

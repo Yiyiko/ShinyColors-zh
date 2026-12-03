@@ -2,7 +2,9 @@ import {
   type BilingualConfig,
   type BilingualPair,
   computeInBoxLayout,
+  computeScaledTypewriterIntervalMs,
   estimateTextWidth,
+  getTypewriterIntervalMs,
 } from '../core/bilingual';
 import { PixiTextMatcher, STORY_TAG_MARKER } from '../core/text-matcher';
 import type { HookContext, HookInstallResult } from './types';
@@ -189,11 +191,50 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
       cnLineHeight: number;
       cnOffsetY: number;
       revealedJp: number;
+      lastMainLen: number;
+      timer: ReturnType<typeof setInterval> | null;
     }
     const inBoxSessionMap = new WeakMap<object, InBoxSession>();
     let activeBilingual: { target: EzgTextProto; pair: BilingualPair } | null = null;
     let visWatchTimer: ReturnType<typeof setInterval> | null = null;
+    let hiddenConsecutiveTicks = 0;
     let inBilingualSync = false;
+    let inTypeTextCall = false;
+    // Adaptive rolling EMA of the game's actual main-text ms/char (~58ms default ≈ 17 chars/sec)
+    let observedMainMsPerChar = 58;
+    let lastSampleTarget: object | null = null;
+    let lastSampleLen = 0;
+    let lastSampleAt = 0;
+
+    const recordMainTypingStep = (target: object, mainCharLen: number): void => {
+      const now = Date.now();
+      if (lastSampleTarget === target && mainCharLen > lastSampleLen && mainCharLen - lastSampleLen <= 4) {
+        const dt = now - lastSampleAt;
+        const deltaChars = mainCharLen - lastSampleLen;
+        if (dt >= 12 && dt <= 350) {
+          const sampleMsPerChar = Math.min(160, Math.max(12, dt / deltaChars));
+          observedMainMsPerChar = observedMainMsPerChar * 0.72 + sampleMsPerChar * 0.28;
+        }
+      }
+      lastSampleTarget = target;
+      lastSampleLen = mainCharLen;
+      lastSampleAt = now;
+    };
+
+    const stopSessionTimer = (session: InBoxSession | undefined | null): void => {
+      if (session?.timer) {
+        clearInterval(session.timer);
+        session.timer = null;
+      }
+    };
+
+    const clearTargetSession = (target: EzgTextProto): void => {
+      const existing = inBoxSessionMap.get(target);
+      if (existing) {
+        stopSessionTimer(existing);
+        inBoxSessionMap.delete(target);
+      }
+    };
 
     const writeAuxText = (aux: EzgTextProto, text: string): void => {
       const tagged = `${STORY_TAG_MARKER}${text}`;
@@ -242,7 +283,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     };
 
     const restoreBaseStyle = (target: EzgTextProto): void => {
-      inBoxSessionMap.delete(target);
+      clearTargetSession(target);
       const saved = baseStateMap.get(target);
       if (saved) {
         if (target.style) {
@@ -262,6 +303,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     };
 
     const stopVisWatcher = (): void => {
+      hiddenConsecutiveTicks = 0;
       if (visWatchTimer) {
         clearInterval(visWatchTimer);
         visWatchTimer = null;
@@ -270,7 +312,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
 
     const hideAllBilingualVisuals = (): void => {
       if (activeBilingual) {
-        inBoxSessionMap.delete(activeBilingual.target);
+        clearTargetSession(activeBilingual.target);
         const aux = auxTextMap.get(activeBilingual.target);
         if (aux) aux.visible = false;
       }
@@ -278,6 +320,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
     };
 
     const startVisWatcher = (): void => {
+      hiddenConsecutiveTicks = 0;
       if (visWatchTimer || typeof setInterval === 'undefined') return;
       visWatchTimer = setInterval(() => {
         if (!activeBilingual) {
@@ -294,15 +337,27 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
               : true;
 
         const cfg = ctx.bilingual?.getConfig();
-        if (!visible || !hasContent || !cfg || cfg.mode === 'off') {
+        if (!cfg || cfg.mode === 'off' || target.destroyed) {
           hideAllBilingualVisuals();
-          if (target.destroyed || !hasContent) {
-            activeBilingual = null;
-            stopVisWatcher();
+          activeBilingual = null;
+          stopVisWatcher();
+          return;
+        }
+
+        if (!visible || !hasContent) {
+          // Require 2 consecutive hidden ticks (~240ms) so transient fade-in frames never kill an active typewriter
+          hiddenConsecutiveTicks += 1;
+          if (hiddenConsecutiveTicks >= 2) {
+            hideAllBilingualVisuals();
+            if (!hasContent) {
+              activeBilingual = null;
+              stopVisWatcher();
+            }
           }
           return;
         }
 
+        hiddenConsecutiveTicks = 0;
         if (cfg.mode === 'in-box') {
           const aux = auxTextMap.get(target);
           if (aux) {
@@ -323,26 +378,55 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
       return chars.slice(0, count).join('');
     };
 
-    const computeDesiredChars = (totalChars: number, ratio: number): number => {
-      if (totalChars <= 0) return 0;
-      if (ratio >= 0.995) return totalChars;
-      if (ratio <= 0) return 0;
-      return Math.max(1, Math.min(totalChars, Math.ceil(totalChars * ratio)));
+    const resolveInBoxIntervalMs = (session: InBoxSession, cfg: BilingualConfig): number => {
+      if (cfg.syncDurationToMain) {
+        return computeScaledTypewriterIntervalMs({
+          mainText: session.fullCn,
+          secondaryText: session.fullJp,
+          mainMsPerChar: observedMainMsPerChar,
+          fallbackCps: cfg.typewriterCps,
+        });
+      }
+      return getTypewriterIntervalMs(cfg.typewriterCps);
+    };
+
+    const startSessionTypewriter = (
+      target: EzgTextProto,
+      session: InBoxSession,
+      auxRef: EzgTextProto,
+      cfg: BilingualConfig,
+    ): void => {
+      if (session.timer || session.revealedJp >= session.jpChars.length || typeof setInterval === 'undefined') {
+        return;
+      }
+      session.timer = setInterval(() => {
+        if (inBoxSessionMap.get(target) !== session || auxRef.destroyed || target.destroyed) {
+          stopSessionTimer(session);
+          return;
+        }
+        session.revealedJp += 1;
+        const nextSlice =
+          session.revealedJp >= session.jpChars.length
+            ? session.fullJp
+            : session.jpChars.slice(0, session.revealedJp).join('');
+        writeAuxText(auxRef, nextSlice);
+        if (session.revealedJp >= session.jpChars.length) {
+          stopSessionTimer(session);
+        }
+      }, resolveInBoxIntervalMs(session, cfg));
     };
 
     const applyInBoxRender = (
       target: EzgTextProto,
       pair: BilingualPair,
       cfg: BilingualConfig,
-      options: { ratio?: number; forceReset?: boolean } = {},
+      options: { animate?: boolean; forceReset?: boolean; mainCharLen?: number } = {},
     ): string => {
-      const ratio = options.ratio ?? 1;
       const pairKey = `${pair.jp}\0${pair.zh}`;
       const base = ensureBaseState(target);
       const existing = inBoxSessionMap.get(target);
 
-      // Fast path: same sentence already mounted in-box -> NEVER touch aux.style/position (zero flicker!)
-      // Monotonically advance JP characters directly in lockstep with main text ratio.
+      // Fast path: same sentence already running in-box -> NEVER touch aux.style or aux.text mid-render (zero flicker!)
       if (!options.forceReset && existing && existing.pairKey === pairKey) {
         if (target.style) {
           if (target.style.fontSize !== existing.cnFontSize) target.style.fontSize = existing.cnFontSize;
@@ -351,22 +435,28 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
         const desiredY = base.y + existing.cnOffsetY;
         if (getObjY(target) !== desiredY) setObjY(target, desiredY);
 
-        const desiredJp = computeDesiredChars(existing.jpChars.length, ratio);
-        if (desiredJp > existing.revealedJp) {
-          existing.revealedJp = desiredJp;
-          const aux = auxTextMap.get(target);
-          if (aux && !aux.destroyed) {
-            writeAuxText(
-              aux,
-              desiredJp >= existing.jpChars.length
-                ? existing.fullJp
-                : existing.jpChars.slice(0, desiredJp).join(''),
-            );
-            if (aux.visible === false) aux.visible = true;
-          }
+        const curLen = options.mainCharLen ?? 0;
+        const fullCnChars = Array.from(existing.fullCn).length;
+        const aux = auxTextMap.get(target);
+        if (curLen >= fullCnChars && curLen - existing.lastMainLen >= 6 && existing.revealedJp < existing.jpChars.length) {
+          // User clicked skip / fast-forward: finish JP immediately
+          stopSessionTimer(existing);
+          existing.revealedJp = existing.jpChars.length;
+          if (aux && !aux.destroyed) writeAuxText(aux, existing.fullJp);
+        } else if (
+          existing.revealedJp < existing.jpChars.length &&
+          !existing.timer &&
+          aux &&
+          !aux.destroyed
+        ) {
+          // Self-healing watchdog: ensure timer is always active until JP finishes
+          startSessionTypewriter(target, existing, aux, cfg);
         }
+        existing.lastMainLen = Math.max(existing.lastMainLen, curLen);
         return `${STORY_TAG_MARKER}${existing.fullCn}`;
       }
+
+      clearTargetSession(target);
 
       const fontFamily = getFontFamilyString(target.style?.fontFamily);
       const maxWidth =
@@ -414,9 +504,10 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
       }
 
       const jpChars = Array.from(layout.jpText);
-      const initialCount = computeDesiredChars(jpChars.length, ratio);
+      const shouldAnimate = Boolean(options.animate) && jpChars.length > 1 && typeof setInterval !== 'undefined';
+      const initialCount = shouldAnimate ? 1 : jpChars.length;
 
-      inBoxSessionMap.set(target, {
+      const session: InBoxSession = {
         pairKey,
         jpChars,
         fullJp: layout.jpText,
@@ -425,7 +516,10 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
         cnLineHeight: layout.cnLineHeight,
         cnOffsetY: layout.cnOffsetY,
         revealedJp: initialCount,
-      });
+        lastMainLen: options.mainCharLen ?? 0,
+        timer: null,
+      };
+      inBoxSessionMap.set(target, session);
 
       if (aux && !aux.destroyed) {
         if (aux.style) {
@@ -444,6 +538,10 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
         );
         aux.visible = true;
         aux.alpha = typeof target.alpha === 'number' ? target.alpha : 1;
+
+        if (shouldAnimate) {
+          startSessionTypewriter(target, session, aux, cfg);
+        }
       }
 
       return `${STORY_TAG_MARKER}${layout.cnText}`;
@@ -484,18 +582,18 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
         stopVisWatcher();
       } else if (cfg.mode === 'in-box') {
         ctx.bilingualOverlay?.hide();
-        const cnDisplay = applyInBoxRender(target, pair, cfg, { ratio: 1, forceReset: true });
+        const cnDisplay = applyInBoxRender(target, pair, cfg, { animate: false, forceReset: true });
         setMainTextImmediate(target, cnDisplay);
         startVisWatcher();
       } else if (cfg.mode === 'float-jp') {
         restoreBaseStyle(target);
         setMainTextImmediate(target, `${STORY_TAG_MARKER}${pair.zh}`);
-        ctx.bilingualOverlay?.showPair(pair, 1);
+        ctx.bilingualOverlay?.showPair(pair, false);
         startVisWatcher();
       } else if (cfg.mode === 'bottom-cn') {
         restoreBaseStyle(target);
         setMainTextImmediate(target, `${STORY_TAG_MARKER}${pair.jp}`);
-        ctx.bilingualOverlay?.showPair(pair, 1);
+        ctx.bilingualOverlay?.showPair(pair, false);
         startVisWatcher();
       }
     });
@@ -570,11 +668,17 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
             }
           }
 
-          const result = origTypeText.call(this, nextText, ...rest);
+          inTypeTextCall = true;
+          let result: unknown;
+          try {
+            result = origTypeText.call(this, nextText, ...rest);
+          } finally {
+            inTypeTextCall = false;
+          }
 
           if (activePairForType && activeCfgForType && activeCfgForType.mode !== 'off') {
-            // Sync initial secondary progress to post-typeText buffer:
-            // async typewriter starts at 0 (waits cleanly for frame 1), direct writes start at 1 (full).
+            // If engine cleared `_text` for async typewriter animation, start secondary one-way typewriter from char 1;
+            // if engine wrote full text synchronously, show full secondary text immediately.
             const curRaw = typeof this._text === 'string' ? this._text : typeof this.text === 'string' ? this.text : '';
             const curClean = curRaw.startsWith(STORY_TAG_MARKER)
               ? curRaw.slice(STORY_TAG_MARKER.length)
@@ -582,16 +686,16 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
             const fullClean = nextText.startsWith(STORY_TAG_MARKER)
               ? nextText.slice(STORY_TAG_MARKER.length)
               : nextText;
-            const initRatio =
-              fullClean.length > 0 ? Math.min(1, curClean.length / fullClean.length) : 1;
+            const isAsyncTypewriter = fullClean.length > 1 && curClean.length < fullClean.length;
 
             if (activeCfgForType.mode === 'in-box') {
               applyInBoxRender(this, activePairForType, activeCfgForType, {
-                ratio: initRatio,
+                animate: isAsyncTypewriter,
                 forceReset: true,
+                mainCharLen: curClean.length,
               });
             } else if (activeCfgForType.mode === 'float-jp' || activeCfgForType.mode === 'bottom-cn') {
-              ctx.bilingualOverlay?.showPair(activePairForType, initRatio);
+              ctx.bilingualOverlay?.showPair(activePairForType, isAsyncTypewriter, observedMainMsPerChar);
             }
           }
 
@@ -612,28 +716,38 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
 
           // Only story-tagged texts may enter bilingual prefix lookup so speaker nameplates
           // and UI buttons can never be hijacked or offset when their text prefixes a future line.
-          if (bilingual && isStoryTagged && bilingual.size() > 0) {
+          // Also skip while inside origTypeText so any internal full-text layout measure pass never flashes full JP.
+          if (bilingual && isStoryTagged && !inTypeTextCall && bilingual.size() > 0) {
             const hit = bilingual.lookupWithPrefix(this._text);
             if (hit && !isLogBurst(this, hit.pair.zh)) {
               handledByBilingual = true;
               const { pair, ratio } = hit;
               const cfg = bilingual.getConfig();
               activeBilingual = { target: this, pair };
+              const cleanNow = this._text.slice(STORY_TAG_MARKER.length);
+              const mainCharLen = Array.from(cleanNow).length;
+              const isInProgress = ratio < 0.995;
+              if (isInProgress) {
+                recordMainTypingStep(this, mainCharLen);
+              }
 
               if (cfg.mode === 'in-box') {
                 ctx.bilingualOverlay?.hide();
-                const fullCnTagged = applyInBoxRender(this, pair, cfg, { ratio });
+                const fullCnTagged = applyInBoxRender(this, pair, cfg, {
+                  animate: isInProgress,
+                  mainCharLen,
+                });
                 const fullCn = fullCnTagged.slice(STORY_TAG_MARKER.length);
                 this._text = `${STORY_TAG_MARKER}${sliceByRatio(fullCn, ratio)}`;
                 startVisWatcher();
               } else if (cfg.mode === 'float-jp') {
                 restoreBaseStyle(this);
-                ctx.bilingualOverlay?.showPair(pair, ratio);
+                ctx.bilingualOverlay?.showPair(pair, isInProgress, observedMainMsPerChar);
                 startVisWatcher();
               } else if (cfg.mode === 'bottom-cn') {
                 restoreBaseStyle(this);
                 this._text = `${STORY_TAG_MARKER}${sliceByRatio(pair.jp, ratio)}`;
-                ctx.bilingualOverlay?.showPair(pair, ratio);
+                ctx.bilingualOverlay?.showPair(pair, isInProgress, observedMainMsPerChar);
                 startVisWatcher();
               } else {
                 restoreBaseStyle(this);

@@ -2,6 +2,7 @@ export {
   BILINGUAL_STORAGE_KEY,
   BilingualStore,
   computeInBoxLayout,
+  computeScaledTypewriterIntervalMs,
   DEFAULT_BILINGUAL_CONFIG,
   estimateTextWidth,
   getTypewriterIntervalMs,

@@ -21,6 +21,8 @@ export interface BilingualConfig {
   bottomOutsideCanvas: boolean;
   /** Secondary subtitle typewriter speed in characters per second (5 - 60, default 18) */
   typewriterCps: number;
+  /** Scale secondary typewriter interval proportionally so total duration matches main text */
+  syncDurationToMain: boolean;
 }
 
 export interface BilingualPair {
@@ -65,11 +67,33 @@ export const DEFAULT_BILINGUAL_CONFIG: BilingualConfig = {
   showCopyButton: true,
   bottomOutsideCanvas: true,
   typewriterCps: 18,
+  syncDurationToMain: true,
 };
 
 export function getTypewriterIntervalMs(cps: number): number {
   const safeCps = clamp(cps, 5, 60, DEFAULT_BILINGUAL_CONFIG.typewriterCps);
   return Math.max(16, Math.round(1000 / safeCps));
+}
+
+/**
+ * Computes a flicker-free independent timer interval (ms/char) so the secondary subtitle
+ * finishes in roughly the same total duration as the primary text.
+ */
+export function computeScaledTypewriterIntervalMs(options: {
+  mainText: string;
+  secondaryText: string;
+  mainMsPerChar?: number;
+  fallbackCps?: number;
+}): number {
+  const mainLen = Array.from(options.mainText.replace(/\s+/g, '')).length;
+  const secLen = Array.from(options.secondaryText).length;
+  if (secLen <= 1) return 16;
+  const msPerMain =
+    typeof options.mainMsPerChar === 'number' && Number.isFinite(options.mainMsPerChar)
+      ? Math.min(180, Math.max(12, options.mainMsPerChar))
+      : getTypewriterIntervalMs(options.fallbackCps ?? DEFAULT_BILINGUAL_CONFIG.typewriterCps);
+  const totalMs = Math.max(160, Math.max(1, mainLen) * msPerMain);
+  return Math.min(220, Math.max(16, Math.round(totalMs / secLen)));
 }
 
 function clamp(val: number, min: number, max: number, fallback: number): number {
@@ -110,6 +134,10 @@ export function sanitizeBilingualConfig(raw?: Partial<BilingualConfig> | null): 
     typewriterCps: Math.round(
       clamp(src.typewriterCps ?? DEFAULT_BILINGUAL_CONFIG.typewriterCps, 5, 60, 18),
     ),
+    syncDurationToMain:
+      typeof src.syncDurationToMain === 'boolean'
+        ? src.syncDurationToMain
+        : DEFAULT_BILINGUAL_CONFIG.syncDurationToMain,
   };
 }
 
