@@ -6,7 +6,7 @@ import {
   type WebpackModuleFactory,
   type WebpackRequire,
 } from '../src/boot/capture-require';
-import { locateAllModules, locateModule } from '../src/locator';
+import { isShinyColorsGameRequire, locateAllModules, locateModule } from '../src/locator';
 
 function createMockWebpackRequire() {
   const sideEffectSpy = vi.fn();
@@ -208,6 +208,58 @@ describe('P2 signature-based webpack module locator', () => {
     expect(result.method).toBe('chunk-poll');
     expect(result.chunkVar).toBe('h1nbtcfobfbcco');
     expect(result.require).toBe(fakeRequire);
+    expect(fakeFnProto.call).toBe(origFnCall);
+  });
+
+  it('rejects outer webpackChunkezpf platform bundle and waits for the real ShinyColors game bundle', async () => {
+    const ezpfRequire = (() => ({})) as unknown as WebpackRequire;
+    ezpfRequire.m = {
+      101: () => 'enza platform header login sdk',
+      102: () => 'ezpf analytics helper',
+    };
+    const { req: gameRequire } = createMockWebpackRequire();
+
+    expect(isShinyColorsGameRequire(ezpfRequire)).toBe(false);
+    expect(isShinyColorsGameRequire(gameRequire)).toBe(true);
+
+    const makeChunk = (targetReq: WebpackRequire) => {
+      const arr: unknown[] = [];
+      Object.defineProperty(arr, 'push', {
+        configurable: true,
+        writable: true,
+        value: (entry: unknown[]) => {
+          const cb = entry[2] as (r: unknown) => void;
+          cb(targetReq);
+        },
+      });
+      return arr;
+    };
+
+    const fakeFnProto = { call: Function.prototype.call };
+    const origFnCall = fakeFnProto.call;
+    const fakePageGlobal: Record<string, unknown> = {
+      Array: { prototype: { push: Array.prototype.push } },
+      Function: { prototype: fakeFnProto },
+      // Outer enza platform bundle is ALREADY loaded before the game bundle!
+      webpackChunkezpf: makeChunk(ezpfRequire),
+    };
+
+    const handle = installRequireCapture({
+      globalObj: fakePageGlobal,
+      pollIntervalMs: 15,
+      timeoutMs: 2000,
+      validateRequire: isShinyColorsGameRequire,
+    });
+
+    // Must NOT settle on webpackChunkezpf; stays armed waiting for the real game bundle
+    await new Promise((r) => setTimeout(r, 40));
+    expect(handle.getCurrent()).toBeNull();
+
+    // Real game bundle arrives next -> accepted immediately and fnProto.call restored
+    fakePageGlobal.h1nbtcfobfbcco = makeChunk(gameRequire);
+    const result = await handle.promise;
+    expect(result.require).toBe(gameRequire);
+    expect(result.chunkVar).toBe('h1nbtcfobfbcco');
     expect(fakeFnProto.call).toBe(origFnCall);
   });
 });

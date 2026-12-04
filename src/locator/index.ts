@@ -1,4 +1,5 @@
 export {
+  isShinyColorsGameRequire,
   locateAllModules,
   locateModule,
   type LocateOptions,

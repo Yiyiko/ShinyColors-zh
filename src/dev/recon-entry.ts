@@ -1,5 +1,10 @@
 import { installEzgCapture, installRequireCapture } from '../boot';
-import { locateAllModules, type LocateResult, type ModuleName } from '../locator';
+import {
+  isShinyColorsGameRequire,
+  locateAllModules,
+  type LocateResult,
+  type ModuleName,
+} from '../locator';
 import { APP_VERSION } from '../meta';
 
 const REPORT_ENDPOINT = 'http://127.0.0.1:8787/report';
@@ -393,7 +398,10 @@ async function main(): Promise<void> {
   installApiQueueProbe();
 
   const ezgHandle = installEzgCapture({ timeoutMs: 30_000 });
-  const reqHandle = installRequireCapture({ timeoutMs: 30_000 });
+  const reqHandle = installRequireCapture({
+    timeoutMs: 30_000,
+    validateRequire: isShinyColorsGameRequire,
+  });
 
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('立即回传 P1 侦察报告', () => {

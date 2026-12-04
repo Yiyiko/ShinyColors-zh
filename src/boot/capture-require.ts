@@ -45,10 +45,15 @@ export interface RequireCaptureOptions {
   pollIntervalMs?: number;
   enableCallProxy?: boolean;
   /**
-   * Delay before activating `Function.prototype.call` proxy fallback (default 3000ms).
-   * Keeps Chromium V8 free of global prototype-chain deoptimization during normal chunk capture.
+   * Optional delay before activating lightweight `Function.prototype.call` hook (default 0ms
+   * so early app bundle boot at ~150-300ms is never missed; immediately restored upon capture).
    */
   callProxyDelayMs?: number;
+  /**
+   * Optional predicate verifying the captured webpack require belongs to the target game bundle
+   * (rejects unrelated outer platform bundles such as `webpackChunkezpf`).
+   */
+  validateRequire?: (req: WebpackRequire) => boolean;
 }
 
 /**
@@ -120,7 +125,8 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
   const timeoutMs = options.timeoutMs ?? 30_000;
   const pollIntervalMs = options.pollIntervalMs ?? 50;
   const enableCallProxy = options.enableCallProxy ?? true;
-  const callProxyDelayMs = options.callProxyDelayMs ?? 3_000;
+  const callProxyDelayMs = options.callProxyDelayMs ?? 0;
+  const validateRequire = options.validateRequire;
   const startedAt = Date.now();
 
   const nativeArrayPush =
@@ -134,6 +140,7 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
   let callProxyTimer: ReturnType<typeof setTimeout> | null = null;
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   const triedChunkVars = new Set<string>();
+  const rejectedFns = new WeakSet<object>();
 
   const originCall = fnProto.call;
   let callProxyActive = false;
@@ -170,6 +177,32 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
     resolveFn = resolve;
   });
 
+  const acceptCandidate = (
+    req: WebpackRequire,
+    method: RequireCaptureMethod,
+    chunkVar: string | null,
+  ): boolean => {
+    if (settled) return false;
+    if (rejectedFns.has(req)) return false;
+    if (validateRequire) {
+      let ok = false;
+      try {
+        ok = validateRequire(req);
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        // Only cache rejection once `req.m` exists (avoid caching a half-initialized runtime)
+        if (req.m && typeof req.m === 'object') {
+          rejectedFns.add(req);
+        }
+        return false;
+      }
+    }
+    finish(req, method, chunkVar);
+    return true;
+  };
+
   const finish = (
     req: WebpackRequire | null,
     method: RequireCaptureMethod,
@@ -182,7 +215,7 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
     resolveFn({
       require: req,
       method,
-      chunkVar: chunkVar ?? scanWebpackChunkVars(globalObj)[0] ?? null,
+      chunkVar,
       appBundle: detectAppBundle(options.documentObj),
       elapsedMs: Date.now() - startedAt,
     });
@@ -202,7 +235,7 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
           {},
           (req: unknown) => {
             if (typeof req === 'function' && !settled) {
-              finish(req as WebpackRequire, method, key);
+              acceptCandidate(req as WebpackRequire, method, key);
             }
           },
         ]);
@@ -219,23 +252,30 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
     const reflectApply = Reflect.apply;
     try {
       callProxyActive = true;
-      fnProto.call = new Proxy(originCall, {
-        apply(target, thisArg, argArray) {
-          if (!settled && argArray.length >= 4 && typeof argArray[3] === 'function') {
-            const candidate = argArray[3];
-            if (isWebpackRequireFn(candidate)) {
-              finish(candidate, 'call-proxy', null);
-            }
+      // Plain function wrapper (much lighter than JS Proxy in V8) + WeakSet O(1) rejection cache;
+      // restored immediately once the real game bundle's webpack require executes (~150-300ms).
+      fnProto.call = function (
+        this: (...args: unknown[]) => unknown,
+        _thisArg?: unknown,
+        _a1?: unknown,
+        _a2?: unknown,
+        a3?: unknown,
+      ) {
+        if (!settled && typeof a3 === 'function' && !rejectedFns.has(a3)) {
+          if (isWebpackRequireFn(a3)) {
+            acceptCandidate(a3, 'call-proxy', null);
+          } else {
+            rejectedFns.add(a3);
           }
-          return reflectApply(target, thisArg, argArray);
-        },
-      });
+        }
+        return reflectApply(originCall, this, arguments as unknown as unknown[]);
+      } as typeof fnProto.call;
     } catch {
       callProxyActive = false;
     }
   };
 
-  // Strategy A1: check already-registered webpack chunk arrays (zero engine overhead)
+  // Strategy A1: check already-registered webpack chunk arrays
   if (tryInjectChunks('chunk-existing')) {
     return { promise, getCurrent: () => captured, cleanup };
   }
@@ -249,7 +289,7 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
     tryInjectChunks('chunk-poll');
   }, pollIntervalMs);
 
-  // Strategy B: delayed Function.prototype.call proxy fallback (avoids V8 deopt on normal boots)
+  // Strategy B: lightweight Function.prototype.call hook (restored immediately on game require capture)
   if (enableCallProxy) {
     if (callProxyDelayMs <= 0) {
       activateCallProxy();

@@ -31,6 +31,52 @@ export interface LocateOptions {
   names?: readonly ModuleName[];
 }
 
+const GAME_PROBE_NAMES: readonly ModuleName[] = ['AOBA', 'SCENARIO', 'PHRASE', 'API_CLIENT'];
+
+/**
+ * Verifies that a captured webpack `require` belongs to the ShinyColors game bundle
+ * (`app-<hash>.js`) rather than an unrelated outer platform bundle such as `webpackChunkezpf`.
+ * Uses O(1) hint-ID checks first, then a side-effect-free factory source scan if IDs drifted.
+ */
+export function isShinyColorsGameRequire(req: WebpackRequire | null | undefined): boolean {
+  if (!req || typeof req !== 'function') return false;
+  const modules = req.m;
+  if (!modules || typeof modules !== 'object') return false;
+
+  const sigs = GAME_PROBE_NAMES.map((name) => SIGNATURE_MAP.get(name)).filter(
+    (s): s is ModuleSignature => Boolean(s),
+  );
+
+  // Fast O(1) check against known module hint IDs
+  for (const sig of sigs) {
+    for (const id of sig.hintIds) {
+      const factory = modules[id] ?? modules[String(id)];
+      if (factory && matchesFactoryHints(factory, sig.factoryHints)) {
+        return true;
+      }
+    }
+  }
+
+  // Fallback side-effect-free scan across module factories (fast for tiny non-game bundles like ezpf)
+  for (const id of Object.keys(modules)) {
+    const factory = modules[id];
+    if (typeof factory !== 'function') continue;
+    let src: string;
+    try {
+      src = Function.prototype.toString.call(factory);
+    } catch {
+      continue;
+    }
+    for (const sig of sigs) {
+      if (matchesFactorySourceHints(src, sig.factoryHints)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 function getDefaultStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   try {
     if (typeof localStorage !== 'undefined') return localStorage;

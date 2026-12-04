@@ -11,7 +11,7 @@ import {
   installStoryHook,
   installTextHook,
 } from './hooks';
-import { locateAllModules } from './locator';
+import { isShinyColorsGameRequire, locateAllModules } from './locator';
 import { APP_NAME, APP_VERSION } from './meta';
 import { RuntimeTranslator } from './translate';
 import {
@@ -149,7 +149,10 @@ async function bootstrap(): Promise<void> {
 
   // 1. Install document-start boot captures and preload manifest concurrently
   const ezgHandle = installEzgCapture({ timeoutMs: 30_000 });
-  const reqHandle = installRequireCapture({ timeoutMs: 30_000 });
+  const reqHandle = installRequireCapture({
+    timeoutMs: 30_000,
+    validateRequire: isShinyColorsGameRequire,
+  });
   const manifestPromise = repo
     .getManifest()
     .then((loaded) => {
