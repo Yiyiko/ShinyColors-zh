@@ -88,11 +88,13 @@ async function bootstrap(): Promise<void> {
   });
 
   panel = new DiagnosticsPanel(diag, {
+    editor,
     onBeforeShow: () => closeOtherPanels('diag'),
     onClearCache: () => repo.clearCache(),
     onToggleEnabled: () => {
       const next = toggleEnabledFlag();
       diag.setEnabled(next);
+      return next;
     },
     onOpenMtSettings: () => mtPanel.show(),
     onOpenBilingualSettings: () => bilingualPanel.show(),
@@ -135,15 +137,7 @@ async function bootstrap(): Promise<void> {
     panel,
     mtPanel,
     bilingualPanel,
-    editor,
-    onToggleEnabled: () => {
-      const next = toggleEnabledFlag();
-      diag.setEnabled(next);
-      return next;
-    },
-    onClearCache: () => repo.clearCache(),
     onToggleBgmBackground: () => bgmController.toggle(),
-    onToggleFloatingEntry: () => floatingEntry.toggleVisible(),
   });
 
   if (!enabled) {

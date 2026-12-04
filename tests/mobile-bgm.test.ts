@@ -12,7 +12,11 @@ import {
   FloatingEntry,
   formatBilingualModeLabel,
   formatMtSummaryLabel,
+  registerUserscriptMenus,
   snapFloatingPosition,
+  type BilingualSettingsPanel,
+  type DiagnosticsPanel,
+  type TranslateSettingsPanel,
 } from '../src/ui';
 
 class MemoryStorage implements Pick<Storage, 'getItem' | 'setItem'> {
@@ -271,5 +275,32 @@ describe('Mobile floating entry & panel helpers', () => {
     const defaultMt = createDefaultMtConfig();
     expect(formatMtSummaryLabel(defaultMt)).toBe('已关闭');
     expect(formatMtSummaryLabel({ ...defaultMt, enabled: true, provider: 'zhipu' })).toBe('智谱');
+  });
+
+  it('registers a concise 4-item userscript menu', () => {
+    const names: string[] = [];
+    const prev = (globalThis as Record<string, unknown>).GM_registerMenuCommand;
+    (globalThis as Record<string, unknown>).GM_registerMenuCommand = (name: string) => {
+      names.push(name);
+    };
+    try {
+      registerUserscriptMenus({
+        panel: { toggle: () => {} } as unknown as DiagnosticsPanel,
+        bilingualPanel: { toggle: () => {} } as unknown as BilingualSettingsPanel,
+        mtPanel: { toggle: () => {} } as unknown as TranslateSettingsPanel,
+        onToggleBgmBackground: () => true,
+      });
+      expect(names).toHaveLength(4);
+      expect(names[0]).toContain('打开控制与诊断面板');
+      expect(names[1]).toBe('双语字幕设置');
+      expect(names[2]).toBe('实时机翻设置');
+      expect(names[3]).toBe('切换 BGM 后台播放');
+    } finally {
+      if (prev === undefined) {
+        delete (globalThis as Record<string, unknown>).GM_registerMenuCommand;
+      } else {
+        (globalThis as Record<string, unknown>).GM_registerMenuCommand = prev;
+      }
+    }
   });
 });

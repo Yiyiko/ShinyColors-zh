@@ -1,4 +1,6 @@
 import type { EzgCaptureResult, RequireCaptureResult } from '../boot';
+import { readCustomSource, writeCustomSource } from '../data/repository';
+import { type StoryEditorStore, triggerTextDownload } from '../dev/story-editor';
 import type { LocateResult, ModuleName } from '../locator';
 import { APP_NAME, APP_VERSION } from '../meta';
 import { showToast } from './toast';
@@ -47,9 +49,10 @@ export interface DiagnosticsSnapshot {
 }
 
 export interface DiagnosticsPanelActions {
+  editor?: StoryEditorStore;
   onBeforeShow?: () => void;
   onClearCache?: () => Promise<void> | void;
-  onToggleEnabled?: () => void;
+  onToggleEnabled?: () => boolean | void;
   onOpenMtSettings?: () => void;
   onOpenBilingualSettings?: () => void;
   onToggleBgmBackground?: () => boolean;
@@ -59,6 +62,30 @@ export interface DiagnosticsPanelActions {
   getBilingualModeLabel?: () => string;
   getMtSummaryLabel?: () => string;
   getUntranslatedVoicesCsv?: () => { count: number; csv: string | null };
+}
+
+function pickLocalCsvFile(): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined') {
+      resolve(null);
+      return;
+    }
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.csv,text/csv';
+    input.style.display = 'none';
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) {
+        resolve(null);
+        return;
+      }
+      resolve(await file.text());
+    });
+    (document.body ?? document.documentElement).appendChild(input);
+    input.click();
+  });
 }
 
 export class DiagnosticsStore {
@@ -363,12 +390,17 @@ export class DiagnosticsPanel {
         .q-val.off { background: rgba(148, 163, 184, 0.16); color: #94a3b8; }
         .summary {
           background: rgba(30, 41, 59, 0.48); border: 1px solid rgba(71, 85, 105, 0.45);
-          border-radius: 9px; padding: 9px 11px; margin-bottom: 10px;
+          border-radius: 9px; padding: 9px 11px; margin-bottom: 9px;
         }
-        .sum-row { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; margin-bottom: 5px; }
+        .sum-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 11.5px; margin-bottom: 5px; }
         .sum-row:last-of-type { margin-bottom: 0; }
         .sum-k { color: #94a3b8; flex: 0 0 auto; }
         .sum-v { color: #f1f5f9; font-weight: 600; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+        .inline-toggle {
+          background: rgba(30, 41, 59, 0.9); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4);
+          border-radius: 99px; padding: 1px 8px; font-size: 10.5px; cursor: pointer; margin-left: 6px;
+        }
+        .inline-toggle:hover { background: rgba(51, 65, 85, 0.95); }
         .pills {
           display: flex; flex-wrap: wrap; gap: 5px;
           margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(71, 85, 105, 0.4);
@@ -381,28 +413,34 @@ export class DiagnosticsPanel {
         .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
         details.tech {
           background: rgba(30, 41, 59, 0.45); border: 1px dashed rgba(148, 163, 184, 0.3);
-          border-radius: 8px; padding: 6px 10px; margin-bottom: 10px;
+          border-radius: 8px; padding: 6px 10px; margin-bottom: 8px;
         }
         details.tech summary {
           cursor: pointer; font-size: 11px; color: #94a3b8; user-select: none; list-style: none;
         }
         details.tech summary::-webkit-details-marker { display: none; }
-        details.tech[open] summary { color: #7dd3fc; margin-bottom: 6px; }
+        details.tech[open] summary { color: #7dd3fc; margin-bottom: 7px; }
+        .tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
         h4 { margin: 8px 0 4px; font-size: 10.5px; text-transform: uppercase; color: #94a3b8; }
         table { width: 100%; border-collapse: collapse; font-size: 11px; }
         td { padding: 3px 4px; border-bottom: 1px solid rgba(148, 163, 184, 0.16); word-break: break-word; }
         code { background: rgba(148, 163, 184, 0.16); padding: 1px 4px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 10.5px; }
         .muted { color: #94a3b8; font-size: 11px; }
-        .btns { display: flex; gap: 7px; flex-wrap: wrap; }
+        .btns { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 2px; }
         button.btn {
           background: #1e293b; color: #e2e8f0; border: 1px solid #475569;
           border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 11.5px;
         }
         button.btn:hover { background: #334155; }
+        button.tool-btn {
+          background: #1e293b; color: #e2e8f0; border: 1px solid #475569;
+          border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 11px; text-align: left;
+        }
+        button.tool-btn:hover { background: #334155; }
 
         @media (max-width: 460px) {
           .card { padding: 11px 12px; }
-          .quick-grid { grid-template-columns: 1fr; }
+          .quick-grid, .tool-grid { grid-template-columns: 1fr; }
         }
         @media (max-height: 500px) {
           .card {
@@ -441,8 +479,11 @@ export class DiagnosticsPanel {
 
         <div class="summary">
           <div class="sum-row">
-            <span class="sum-k">汉化状态 / 数据</span>
-            <span class="sum-v">${s.enabled ? '已启用' : '已暂停'} · v${s.data.version}</span>
+            <span class="sum-k">汉化总开关 / 数据</span>
+            <span class="sum-v">
+              ${s.enabled ? '已启用' : '已暂停'} · v${s.data.version}
+              <button type="button" class="inline-toggle" id="btn-toggle-enabled">${s.enabled ? '停用' : '启用'}</button>
+            </span>
           </div>
           <div class="sum-row">
             <span class="sum-k">当前剧情覆盖</span>
@@ -450,6 +491,18 @@ export class DiagnosticsPanel {
           </div>
           <div class="pills">${hookPills}</div>
         </div>
+
+        <details class="tech">
+          <summary>▸ 译者与数据工具（CSV 导入导出 / 数据源 / 清缓存）</summary>
+          <div class="tool-grid">
+            <button type="button" class="tool-btn" id="btn-export-story">导出当前剧情原文 CSV</button>
+            <button type="button" class="tool-btn" id="btn-import-preview">导入本地剧情 CSV 预览</button>
+            <button type="button" class="tool-btn" id="btn-export-untrans">导出未翻剧情清单</button>
+            <button type="button" class="tool-btn" id="btn-export-voices">导出未翻语音 CSV (${voiceInfo.count})</button>
+            <button type="button" class="tool-btn" id="btn-custom-source">设置自定义数据源 URL</button>
+            <button type="button" class="tool-btn" id="btn-clear">清空本地翻译缓存</button>
+          </div>
+        </details>
 
         <details class="tech" ${hasProblem ? 'open' : ''}>
           <summary>▸ 底层运行详情（Boot / 模块 ID / 错误日志 ${s.errors.length}）</summary>
@@ -467,8 +520,7 @@ export class DiagnosticsPanel {
 
         <div class="btns">
           <button type="button" class="btn" id="btn-copy">复制诊断报告</button>
-          <button type="button" class="btn" id="btn-voices">复制未翻语音(${voiceInfo.count})</button>
-          <button type="button" class="btn" id="btn-clear">清缓存</button>
+          <button type="button" class="btn" id="btn-copy-voices">复制未翻语音(${voiceInfo.count})</button>
         </div>
       </div>
     `;
@@ -494,12 +546,77 @@ export class DiagnosticsPanel {
       }
       this.render();
     });
+    this.shadow.getElementById('btn-toggle-enabled')?.addEventListener('click', () => {
+      const next = this.actions?.onToggleEnabled?.();
+      const label = typeof next === 'boolean' ? (next ? '启用' : '停用') : '已切换';
+      showToast(`${APP_NAME} 汉化开关：${label}，刷新页面后生效`, { variant: 'info' });
+      this.render();
+    });
+    this.shadow.getElementById('btn-export-story')?.addEventListener('click', () => {
+      const exported = this.actions?.editor?.exportLastStoryCsv();
+      if (!exported) {
+        showToast('当前尚未加载任何剧情，无法导出 CSV', { variant: 'warn' });
+        return;
+      }
+      triggerTextDownload(exported.filename, exported.content);
+      showToast(`已导出：${exported.filename}`, { variant: 'info' });
+    });
+    this.shadow.getElementById('btn-import-preview')?.addEventListener('click', async () => {
+      const text = await pickLocalCsvFile();
+      if (!text) return;
+      const parsed = this.actions?.editor?.setPreviewCsv(text);
+      if (!parsed) {
+        showToast('CSV 缺少有效 info 行，无法绑定剧情路径', { variant: 'warn' });
+        return;
+      }
+      showToast(`已载入本地预览（${parsed.infoPath}），重新进入剧情生效`, { variant: 'info' });
+    });
+    this.shadow.getElementById('btn-export-untrans')?.addEventListener('click', () => {
+      const bundle = this.actions?.editor?.exportUntranslatedBundle() ?? {};
+      const count = Object.keys(bundle).length;
+      if (count === 0) {
+        showToast('本次会话暂未记录到未翻译剧情', { variant: 'info' });
+        return;
+      }
+      triggerTextDownload(
+        `sczh-untranslated-${Date.now()}.json`,
+        JSON.stringify(bundle, null, 2) + '\n',
+        'application/json;charset=utf-8',
+      );
+      showToast(`已导出 ${count} 篇未翻译剧情原文包`, { variant: 'info' });
+    });
+    this.shadow.getElementById('btn-export-voices')?.addEventListener('click', () => {
+      const latest = this.actions?.getUntranslatedVoicesCsv?.();
+      if (!latest?.csv || latest.count === 0) {
+        showToast('本次会话暂未记录到未翻译主页/培育语音', { variant: 'info' });
+        return;
+      }
+      triggerTextDownload(`sczh-untranslated-voices-${Date.now()}.csv`, latest.csv);
+      showToast(`已导出 ${latest.count} 条未翻译语音 CSV`, { variant: 'info' });
+    });
+    this.shadow.getElementById('btn-custom-source')?.addEventListener('click', () => {
+      const current = readCustomSource() ?? '';
+      const next = prompt(
+        '输入自定义数据源根 URL（例如 http://127.0.0.1:8787/），留空则恢复默认 GitHub Pages / jsDelivr 源：',
+        current,
+      );
+      if (next === null) return;
+      writeCustomSource(next);
+      showToast(
+        next.trim() ? `自定义源已设为：${next.trim()}（刷新生效）` : '已恢复默认数据源（刷新生效）',
+        { variant: 'info' },
+      );
+    });
+    this.shadow.getElementById('btn-clear')?.addEventListener('click', async () => {
+      await this.actions?.onClearCache?.();
+      showToast('本地翻译缓存已清空', { variant: 'info' });
+    });
     this.shadow.getElementById('btn-copy')?.addEventListener('click', () => {
       const text = JSON.stringify(this.store.getSnapshot(), null, 2);
       void navigator.clipboard?.writeText(text);
       showToast('诊断报告已复制到剪贴板', { variant: 'info' });
     });
-    this.shadow.getElementById('btn-voices')?.addEventListener('click', () => {
+    this.shadow.getElementById('btn-copy-voices')?.addEventListener('click', () => {
       const latest = this.actions?.getUntranslatedVoicesCsv?.();
       if (latest?.csv) {
         void navigator.clipboard?.writeText(latest.csv);
@@ -507,10 +624,6 @@ export class DiagnosticsPanel {
       } else {
         showToast('当前暂未记录未翻语音', { variant: 'info' });
       }
-    });
-    this.shadow.getElementById('btn-clear')?.addEventListener('click', async () => {
-      await this.actions?.onClearCache?.();
-      showToast('本地翻译缓存已清空', { variant: 'info' });
     });
   }
 }
