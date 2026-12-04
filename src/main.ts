@@ -3,6 +3,7 @@ import { BilingualStore } from './core';
 import { DataRepository } from './data';
 import { StoryEditorStore } from './dev';
 import {
+  BackgroundBgmController,
   installApiHook,
   installFontHook,
   installPhraseHook,
@@ -18,6 +19,9 @@ import {
   BilingualSettingsPanel,
   DiagnosticsPanel,
   DiagnosticsStore,
+  FloatingEntry,
+  formatBilingualModeLabel,
+  formatMtSummaryLabel,
   registerUserscriptMenus,
   TranslateSettingsPanel,
 } from './ui';
@@ -57,22 +61,74 @@ async function bootstrap(): Promise<void> {
   const translator = new RuntimeTranslator();
   const bilingual = new BilingualStore();
   const bilingualOverlay = new BilingualOverlay(bilingual);
-  const bilingualPanel = new BilingualSettingsPanel(bilingual);
-  const mtPanel = new TranslateSettingsPanel(translator);
+  const bgmController = new BackgroundBgmController();
   diag.setEnabled(enabled);
 
-  const panel = new DiagnosticsPanel(diag, {
+  let panel!: DiagnosticsPanel;
+  let bilingualPanel!: BilingualSettingsPanel;
+  let mtPanel!: TranslateSettingsPanel;
+  let floatingEntry!: FloatingEntry;
+
+  const closeOtherPanels = (except: 'diag' | 'bilingual' | 'mt') => {
+    floatingEntry?.closeMenu();
+    if (except !== 'diag') panel?.hide();
+    if (except !== 'bilingual') bilingualPanel?.hide();
+    if (except !== 'mt') mtPanel?.hide();
+  };
+
+  bilingualPanel = new BilingualSettingsPanel(bilingual, {
+    onBeforeShow: () => closeOtherPanels('bilingual'),
+  });
+  mtPanel = new TranslateSettingsPanel(translator, {
+    onBeforeShow: () => closeOtherPanels('mt'),
+    onConfigChange: () => {
+      floatingEntry?.refresh();
+      panel?.refresh();
+    },
+  });
+
+  panel = new DiagnosticsPanel(diag, {
+    onBeforeShow: () => closeOtherPanels('diag'),
     onClearCache: () => repo.clearCache(),
     onToggleEnabled: () => {
       const next = toggleEnabledFlag();
       diag.setEnabled(next);
     },
-    onOpenMtSettings: () => mtPanel.toggle(),
-    onOpenBilingualSettings: () => bilingualPanel.toggle(),
+    onOpenMtSettings: () => mtPanel.show(),
+    onOpenBilingualSettings: () => bilingualPanel.show(),
+    onToggleBgmBackground: () => bgmController.toggle(),
+    isBgmBackgroundEnabled: () => bgmController.isEnabled(),
+    onToggleFloatingEntry: () => floatingEntry.toggleVisible(),
+    isFloatingEntryVisible: () => floatingEntry.isVisible(),
+    getBilingualModeLabel: () => formatBilingualModeLabel(bilingual.getMode()),
+    getMtSummaryLabel: () => formatMtSummaryLabel(translator.getConfig()),
     getUntranslatedVoicesCsv: () => ({
       count: editor.getUntranslatedVoiceCount(),
       csv: editor.exportUntranslatedVoicesCsv(),
     }),
+  });
+
+  floatingEntry = new FloatingEntry({
+    getBilingualModeLabel: () => formatBilingualModeLabel(bilingual.getMode()),
+    getMtSummaryLabel: () => formatMtSummaryLabel(translator.getConfig()),
+    isBgmBackgroundEnabled: () => bgmController.isEnabled(),
+    onOpenBilingual: () => bilingualPanel.toggle(),
+    onOpenMt: () => mtPanel.toggle(),
+    onOpenDiagnostics: () => panel.toggle(),
+    onToggleBgmBackground: () => bgmController.toggle(),
+  });
+  floatingEntry.mount();
+
+  bilingual.subscribe(() => {
+    floatingEntry.refresh();
+    panel.refresh();
+  });
+  bgmController.subscribe(() => {
+    floatingEntry.refresh();
+    panel.refresh();
+  });
+  floatingEntry.subscribe(() => {
+    panel.refresh();
   });
 
   registerUserscriptMenus({
@@ -86,11 +142,16 @@ async function bootstrap(): Promise<void> {
       return next;
     },
     onClearCache: () => repo.clearCache(),
+    onToggleBgmBackground: () => bgmController.toggle(),
+    onToggleFloatingEntry: () => floatingEntry.toggleVisible(),
   });
 
   if (!enabled) {
     return;
   }
+
+  // Install BGM background playback proxy at document-start (delegates transparently when disabled)
+  bgmController.install();
 
   // 1. Install document-start boot captures and preload manifest concurrently
   const ezgHandle = installEzgCapture({ timeoutMs: 30_000 });

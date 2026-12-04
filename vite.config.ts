@@ -16,7 +16,7 @@ export default defineConfig({
         namespace: REPO_URL,
         version: pkg.version,
         description:
-          '偶像大师闪耀色彩网页版汉化脚本（PC Firefox + Violentmonkey）。录剧情视频到公开网站请先取得译者同意。',
+          '偶像大师闪耀色彩网页版汉化脚本（支持桌面端与手机端 Firefox / Kiwi / X 浏览器）。录剧情视频到公开网站请先取得译者同意。',
         icon: 'https://shinycolors.enza.fun/icon_192x192.png',
         author: REPO_OWNER,
         match: ['https://shinycolors.enza.fun/*'],

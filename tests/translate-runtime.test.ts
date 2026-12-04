@@ -8,6 +8,13 @@ import {
 } from '../src/translate';
 
 describe('Runtime machine translation (custom API + free fallback)', () => {
+  it('defaults runtime machine translation to disabled to avoid mobile/low-end stalls', () => {
+    const cfg = createDefaultMtConfig();
+    expect(cfg.enabled).toBe(false);
+    expect(cfg.provider).toBe('free-google');
+    expect(cfg.fallbackToFree).toBe(true);
+  });
+
   it('parses raw, fenced, and wrapped JSON array LLM outputs', () => {
     expect(parseLlmArrayResponse('["早上好","你好"]', 2)).toEqual(['早上好', '你好']);
     expect(parseLlmArrayResponse('```json\n["译文1","译文2"]\n```', 2)).toEqual(['译文1', '译文2']);
@@ -31,6 +38,7 @@ describe('Runtime machine translation (custom API + free fallback)', () => {
       http,
       config: {
         ...createDefaultMtConfig(),
+        enabled: true,
         provider: 'deepseek',
         baseUrl: 'https://api.deepseek.com/v1',
         apiKey: 'sk-test-key',
@@ -84,6 +92,7 @@ describe('Runtime machine translation (custom API + free fallback)', () => {
       http,
       config: {
         ...createDefaultMtConfig(),
+        enabled: true,
         provider: 'gemini',
         apiKey: 'fake-key',
         model: 'gemini-2.5-flash',
@@ -114,7 +123,7 @@ describe('Runtime machine translation (custom API + free fallback)', () => {
     const translator = new RuntimeTranslator({
       cache: new MemoryCache(),
       http,
-      config: createDefaultMtConfig(),
+      config: { ...createDefaultMtConfig(), enabled: true },
     });
 
     const map1 = await translator.translateVoices(['こんにちはプロデューサー', '今日も楽しいね']);
@@ -146,6 +155,7 @@ describe('Runtime machine translation (custom API + free fallback)', () => {
       http,
       config: {
         ...createDefaultMtConfig(),
+        enabled: true,
         provider: 'openai-compat',
         baseUrl: 'https://opencode.ai/zen/go/v1/chat/completions',
         apiKey: 'oc-key',
@@ -173,7 +183,7 @@ describe('Runtime machine translation (custom API + free fallback)', () => {
     const translator = new RuntimeTranslator({
       cache: new MemoryCache(),
       http,
-      config: createDefaultMtConfig(),
+      config: { ...createDefaultMtConfig(), enabled: true },
     });
 
     const start = Date.now();
@@ -203,7 +213,7 @@ describe('Runtime machine translation (custom API + free fallback)', () => {
     const translator = new RuntimeTranslator({
       cache: new MemoryCache(),
       http,
-      config: createDefaultMtConfig(),
+      config: { ...createDefaultMtConfig(), enabled: true },
       freeCooldownMs: 60_000,
       now: () => clock,
     });

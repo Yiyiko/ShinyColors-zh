@@ -161,7 +161,7 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     const translator = new RuntimeTranslator({
       cache: new MemoryCache(),
       http: mtHttp,
-      config: createDefaultMtConfig(),
+      config: { ...createDefaultMtConfig(), enabled: true },
     });
     const untransScenario = {
       load: vi.fn(async (_p: string) => [{ id: '2001000000001', speaker: '真乃', text: '新しいセリフ' }]),

@@ -1,13 +1,35 @@
 export { BilingualOverlay } from './bilingual-overlay';
-export { BilingualSettingsPanel } from './bilingual-panel';
+export {
+  BilingualSettingsPanel,
+  formatBilingualModeLabel,
+  type BilingualPanelOptions,
+} from './bilingual-panel';
 export {
   DiagnosticsPanel,
   DiagnosticsStore,
+  type DiagnosticsPanelActions,
   type DiagnosticsSnapshot,
   type HookDiagEntry,
   type HookStatus,
   type StoryCoverageEntry,
 } from './diagnostics-panel';
+export {
+  clampTopRatio,
+  computeDockedTopPx,
+  detectDefaultFloatingEntryVisible,
+  FLOATING_ENTRY_POS_KEY,
+  FLOATING_ENTRY_VISIBLE_KEY,
+  FloatingEntry,
+  snapFloatingPosition,
+  type FloatingDeviceEnv,
+  type FloatingEdge,
+  type FloatingEntryOptions,
+  type FloatingPosition,
+} from './floating-entry';
 export { registerUserscriptMenus, type MenuActions } from './menu';
 export { showToast, type ToastVariant } from './toast';
-export { TranslateSettingsPanel } from './translate-settings';
+export {
+  formatMtSummaryLabel,
+  TranslateSettingsPanel,
+  type TranslatePanelOptions,
+} from './translate-settings';

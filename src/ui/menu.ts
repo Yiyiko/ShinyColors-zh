@@ -13,6 +13,8 @@ export interface MenuActions {
   editor: StoryEditorStore;
   onToggleEnabled: () => boolean;
   onClearCache: () => Promise<void> | void;
+  onToggleBgmBackground?: () => boolean;
+  onToggleFloatingEntry?: () => boolean;
 }
 
 function pickLocalCsvFile(): Promise<string | null> {
@@ -53,8 +55,22 @@ export function registerUserscriptMenus(actions: MenuActions): void {
   }
 
   if (actions.mtPanel) {
-    GM_registerMenuCommand('实时机翻设置（自定义 API / 免费保底）', () => {
+    GM_registerMenuCommand('实时机翻设置（默认关闭 / 自定义 API / 免费保底）', () => {
       actions.mtPanel?.toggle();
+    });
+  }
+
+  if (actions.onToggleBgmBackground) {
+    GM_registerMenuCommand('切换 BGM 后台播放（切标签页/切后台不断音）', () => {
+      const next = actions.onToggleBgmBackground?.();
+      showToast(`BGM 后台播放已${next ? '开启（切后台不断音）' : '关闭'}`, { variant: 'info' });
+    });
+  }
+
+  if (actions.onToggleFloatingEntry) {
+    GM_registerMenuCommand('显示 / 隐藏页内悬浮入口', () => {
+      const next = actions.onToggleFloatingEntry?.();
+      showToast(`页内悬浮入口已${next ? '显示' : '隐藏'}`, { variant: 'info' });
     });
   }
 

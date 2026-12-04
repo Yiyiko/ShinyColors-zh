@@ -137,7 +137,7 @@ export function getMtPreset(id: MtProviderId): MtPreset {
 export function createDefaultMtConfig(): MtConfig {
   const preset = getMtPreset('free-google');
   return {
-    enabled: true,
+    enabled: false,
     translateStories: true,
     translateVoices: true,
     fallbackToFree: true,

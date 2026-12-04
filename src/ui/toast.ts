@@ -19,7 +19,7 @@ export function showToast(
     container = document.createElement('div');
     container.id = 'sczh-toast-host';
     container.style.cssText =
-      'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;';
+      'position:fixed;bottom:max(18px, calc(12px + env(safe-area-inset-bottom, 0px)));left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;max-width:calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));';
     shadow = container.attachShadow({ mode: 'open' });
     hostParent.appendChild(container);
   } else {

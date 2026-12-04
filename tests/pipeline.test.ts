@@ -131,6 +131,15 @@ describe('P4 translation data pipeline', () => {
     expect(fs.existsSync(path.join(root, 'dist/manifest.json'))).toBe(true);
     expect(fs.existsSync(path.join(root, 'dist/story-index.json'))).toBe(true);
     expect(fs.existsSync(path.join(root, 'dist/index.html'))).toBe(true);
+    const installHtml = fs.readFileSync(path.join(root, 'dist/index.html'), 'utf8');
+    expect(installHtml).toContain('方案 3');
+    expect(installHtml).toContain('方案 4A');
+    expect(installHtml).toContain('方案 4B');
+    expect(installHtml).toContain('glm-4-flash');
+    expect(installHtml).toContain('Firefox Android');
+    expect(installHtml).toContain('Kiwi');
+    expect(installHtml).toContain('X 浏览器');
+    expect(installHtml).toContain('BGM 后台播放');
 
     const storyIndex = JSON.parse(fs.readFileSync(path.join(root, 'dist/story-index.json'), 'utf8'));
     expect(storyIndex).toHaveLength(2);

@@ -171,6 +171,8 @@ export class BilingualOverlay {
     if (this.resizeHandler && typeof window !== 'undefined') {
       window.removeEventListener('resize', this.resizeHandler);
       window.removeEventListener('scroll', this.resizeHandler, true);
+      window.visualViewport?.removeEventListener('resize', this.resizeHandler);
+      window.visualViewport?.removeEventListener('scroll', this.resizeHandler);
       this.resizeHandler = null;
     }
     if (this.copyResetTimer) {
@@ -204,6 +206,8 @@ export class BilingualOverlay {
       this.resizeHandler = () => this.syncPosition();
       window.addEventListener('resize', this.resizeHandler, { passive: true });
       window.addEventListener('scroll', this.resizeHandler, { passive: true, capture: true });
+      window.visualViewport?.addEventListener('resize', this.resizeHandler, { passive: true });
+      window.visualViewport?.addEventListener('scroll', this.resizeHandler, { passive: true });
     }
     return true;
   }
@@ -295,6 +299,19 @@ export class BilingualOverlay {
             font-size: 14px;
           }
           .btn-x:hover { color: #f8fafc; background: rgba(255, 255, 255, 0.1); }
+          @media (max-height: 500px), (max-width: 640px) {
+            .wrap {
+              padding: 5px 8px;
+              gap: 6px;
+              border-radius: 8px;
+              max-height: 28dvh;
+              overflow-y: auto;
+            }
+            .badge { font-size: 9.5px; padding: 3px 5px; }
+            .text { font-size: min(${cfg.floatJpFontSize}px, 3.6vw, 4.4dvh); line-height: 1.32; }
+            .btn { padding: 2px 6px; font-size: 10px; }
+            .btn-x { font-size: 13px; padding: 1px 4px; }
+          }
         </style>
         <div class="wrap" id="sczh-bar">
           <span class="badge">JP</span>
@@ -367,6 +384,15 @@ export class BilingualOverlay {
             border-radius: 4px;
           }
           .btn-x:hover { color: #f8fafc; background: rgba(255, 255, 255, 0.12); }
+          @media (max-height: 500px), (max-width: 640px) {
+            .wrap {
+              padding: 6px 28px 7px;
+              max-height: 28dvh;
+              overflow-y: auto;
+            }
+            .text { font-size: min(${cfg.bottomCnFontSize}px, 4.6vw, 5.8dvh); line-height: 1.3; }
+            .btn-x { right: 5px; top: 4px; font-size: 13px; padding: 2px 4px; }
+          }
         </style>
         <div class="wrap" id="sczh-bar">
           <div class="text" id="sczh-text" lang="zh-CN">${cnHtml}</div>
@@ -391,8 +417,9 @@ export class BilingualOverlay {
   private applyPosition(cfg: BilingualConfig): void {
     if (!this.barEl || typeof window === 'undefined') return;
     const canvas = findPrimaryGameCanvas();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vv = window.visualViewport;
+    const vw = Math.round(vv?.width || window.innerWidth);
+    const vh = Math.round(vv?.height || window.innerHeight);
 
     if (cfg.mode === 'float-jp') {
       if (canvas) {
@@ -401,15 +428,17 @@ export class BilingualOverlay {
         const width = Math.min(vw - left - 8, Math.round(rect.width * 0.89));
         // Anchor bottom edge of JP bar cleanly right above the white dialog nameplate (~26.5% from canvas bottom)
         const bottomFromViewport = Math.max(12, Math.round(vh - rect.bottom + rect.height * 0.265));
-        this.barEl.style.left = `${left}px`;
-        this.barEl.style.width = `${Math.max(240, width)}px`;
-        this.barEl.style.bottom = `${bottomFromViewport}px`;
+        this.barEl.style.transform = '';
+        this.barEl.style.left = `max(${left}px, calc(8px + env(safe-area-inset-left, 0px)))`;
+        this.barEl.style.width = `min(${Math.max(220, width)}px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))`;
+        this.barEl.style.bottom = `max(${bottomFromViewport}px, calc(12px + env(safe-area-inset-bottom, 0px)))`;
         this.barEl.style.top = 'auto';
       } else {
         this.barEl.style.left = '50%';
         this.barEl.style.transform = 'translateX(-50%)';
-        this.barEl.style.width = 'min(860px, 90vw)';
-        this.barEl.style.bottom = '26vh';
+        this.barEl.style.width =
+          'min(860px, calc(90vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))';
+        this.barEl.style.bottom = 'max(26dvh, calc(16px + env(safe-area-inset-bottom, 0px)))';
         this.barEl.style.top = 'auto';
       }
       return;
@@ -421,27 +450,29 @@ export class BilingualOverlay {
       const spaceBelow = vh - rect.bottom;
       const useOutside = cfg.bottomOutsideCanvas && spaceBelow >= 56;
       this.barEl.classList.toggle('floating-inside', !useOutside);
+      this.barEl.style.transform = '';
 
       if (useOutside) {
-        this.barEl.style.left = `${Math.max(0, Math.round(rect.left))}px`;
-        this.barEl.style.width = `${Math.min(vw, Math.round(rect.width))}px`;
+        this.barEl.style.left = `max(${Math.max(0, Math.round(rect.left))}px, env(safe-area-inset-left, 0px))`;
+        this.barEl.style.width = `min(${Math.min(vw, Math.round(rect.width))}px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))`;
         this.barEl.style.top = `${Math.round(rect.bottom)}px`;
         this.barEl.style.bottom = 'auto';
       } else {
         const left = Math.max(8, Math.round(rect.left + rect.width * 0.04));
         const width = Math.min(vw - left - 8, Math.round(rect.width * 0.92));
         const bottomFromViewport = Math.max(8, Math.round(vh - rect.bottom + 8));
-        this.barEl.style.left = `${left}px`;
-        this.barEl.style.width = `${Math.max(260, width)}px`;
-        this.barEl.style.bottom = `${bottomFromViewport}px`;
+        this.barEl.style.left = `max(${left}px, calc(8px + env(safe-area-inset-left, 0px)))`;
+        this.barEl.style.width = `min(${Math.max(220, width)}px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))`;
+        this.barEl.style.bottom = `max(${bottomFromViewport}px, calc(8px + env(safe-area-inset-bottom, 0px)))`;
         this.barEl.style.top = 'auto';
       }
     } else {
       this.barEl.classList.add('floating-inside');
       this.barEl.style.left = '50%';
       this.barEl.style.transform = 'translateX(-50%)';
-      this.barEl.style.width = 'min(920px, 94vw)';
-      this.barEl.style.bottom = '12px';
+      this.barEl.style.width =
+        'min(920px, calc(94vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))';
+      this.barEl.style.bottom = 'max(12px, calc(8px + env(safe-area-inset-bottom, 0px)))';
       this.barEl.style.top = 'auto';
     }
   }
