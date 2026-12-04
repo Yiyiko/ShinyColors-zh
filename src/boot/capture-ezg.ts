@@ -1,3 +1,5 @@
+import { getPageWindow } from './page-window';
+
 export type EzgCaptureMethod = 'existing' | 'defineProperty' | 'timeout';
 
 export interface EzgCaptureResult {
@@ -20,8 +22,7 @@ export interface EzgCaptureOptions {
 
 export function installEzgCapture(options: EzgCaptureOptions = {}): EzgCaptureHandle {
   const target: Record<string, unknown> =
-    options.targetWindow ??
-    ((typeof window !== 'undefined' ? window : globalThis) as unknown as Record<string, unknown>);
+    options.targetWindow ?? (getPageWindow() as unknown as Record<string, unknown>);
   const timeoutMs = options.timeoutMs ?? 30_000;
   const startedAt = Date.now();
 

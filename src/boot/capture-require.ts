@@ -1,3 +1,5 @@
+import { getPageWindow } from './page-window';
+
 export interface WebpackModuleCacheEntry {
   id: string | number;
   loaded?: boolean;
@@ -42,6 +44,11 @@ export interface RequireCaptureOptions {
   timeoutMs?: number;
   pollIntervalMs?: number;
   enableCallProxy?: boolean;
+  /**
+   * Delay before activating `Function.prototype.call` proxy fallback (default 3000ms).
+   * Keeps Chromium V8 free of global prototype-chain deoptimization during normal chunk capture.
+   */
+  callProxyDelayMs?: number;
 }
 
 /**
@@ -63,11 +70,18 @@ export function detectAppBundle(doc?: Document): string | null {
   return null;
 }
 
-export function isWebpackChunkArray(value: unknown): value is unknown[] & { push: (...args: unknown[]) => unknown } {
+export function isWebpackChunkArray(
+  value: unknown,
+  nativeArrayPush: unknown = Array.prototype.push,
+): value is unknown[] & { push: (...args: unknown[]) => unknown } {
   if (!Array.isArray(value)) return false;
   if (!Object.prototype.hasOwnProperty.call(value, 'push')) return false;
   const ownPush = (value as { push?: unknown }).push;
-  return typeof ownPush === 'function' && ownPush !== Array.prototype.push;
+  return (
+    typeof ownPush === 'function' &&
+    ownPush !== Array.prototype.push &&
+    ownPush !== nativeArrayPush
+  );
 }
 
 export function isWebpackRequireFn(fn: unknown): fn is WebpackRequire {
@@ -81,6 +95,8 @@ export function isWebpackRequireFn(fn: unknown): fn is WebpackRequire {
 }
 
 export function scanWebpackChunkVars(globalObj: Record<string, unknown>): string[] {
+  const nativeArrayPush =
+    (globalObj.Array as ArrayConstructor | undefined)?.prototype?.push ?? Array.prototype.push;
   const found: string[] = [];
   for (const key of Object.keys(globalObj)) {
     // Skip browser globals unlikely to be webpack chunk arrays
@@ -91,7 +107,7 @@ export function scanWebpackChunkVars(globalObj: Record<string, unknown>): string
     } catch {
       continue;
     }
-    if (isWebpackChunkArray(val)) {
+    if (isWebpackChunkArray(val, nativeArrayPush)) {
       found.push(key);
     }
   }
@@ -100,26 +116,40 @@ export function scanWebpackChunkVars(globalObj: Record<string, unknown>): string
 
 export function installRequireCapture(options: RequireCaptureOptions = {}): RequireCaptureHandle {
   const globalObj: Record<string, unknown> =
-    options.globalObj ??
-    ((typeof window !== 'undefined' ? window : globalThis) as unknown as Record<string, unknown>);
+    options.globalObj ?? (getPageWindow() as unknown as Record<string, unknown>);
   const timeoutMs = options.timeoutMs ?? 30_000;
   const pollIntervalMs = options.pollIntervalMs ?? 50;
   const enableCallProxy = options.enableCallProxy ?? true;
+  const callProxyDelayMs = options.callProxyDelayMs ?? 3_000;
   const startedAt = Date.now();
+
+  const nativeArrayPush =
+    (globalObj.Array as ArrayConstructor | undefined)?.prototype?.push ?? Array.prototype.push;
+  const fnProto =
+    (globalObj.Function as FunctionConstructor | undefined)?.prototype ?? Function.prototype;
 
   let captured: WebpackRequire | null = null;
   let settled = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let callProxyTimer: ReturnType<typeof setTimeout> | null = null;
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   const triedChunkVars = new Set<string>();
 
-  const originCall = Function.prototype.call;
+  const originCall = fnProto.call;
   let callProxyActive = false;
 
   const restoreCallProxy = (): void => {
+    if (callProxyTimer !== null) {
+      clearTimeout(callProxyTimer);
+      callProxyTimer = null;
+    }
     if (callProxyActive) {
       callProxyActive = false;
-      Function.prototype.call = originCall;
+      try {
+        fnProto.call = originCall;
+      } catch {
+        // Ignore read-only prototype edge cases
+      }
     }
   };
 
@@ -164,7 +194,7 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
       if (triedChunkVars.has(key)) continue;
       triedChunkVars.add(key);
       const arr = globalObj[key];
-      if (!isWebpackChunkArray(arr)) continue;
+      if (!isWebpackChunkArray(arr, nativeArrayPush)) continue;
       try {
         const chunkId = `sczh_cap_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         arr.push([
@@ -184,26 +214,30 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
     return settled;
   };
 
-  // Strategy A1: check already-registered webpack chunk arrays
+  const activateCallProxy = (): void => {
+    if (settled || callProxyActive) return;
+    const reflectApply = Reflect.apply;
+    try {
+      callProxyActive = true;
+      fnProto.call = new Proxy(originCall, {
+        apply(target, thisArg, argArray) {
+          if (!settled && argArray.length >= 4 && typeof argArray[3] === 'function') {
+            const candidate = argArray[3];
+            if (isWebpackRequireFn(candidate)) {
+              finish(candidate, 'call-proxy', null);
+            }
+          }
+          return reflectApply(target, thisArg, argArray);
+        },
+      });
+    } catch {
+      callProxyActive = false;
+    }
+  };
+
+  // Strategy A1: check already-registered webpack chunk arrays (zero engine overhead)
   if (tryInjectChunks('chunk-existing')) {
     return { promise, getCurrent: () => captured, cleanup };
-  }
-
-  // Strategy B: Function.prototype.call proxy fallback (restored immediately on match or timeout)
-  if (enableCallProxy) {
-    const reflectApply = Reflect.apply;
-    callProxyActive = true;
-    Function.prototype.call = new Proxy(originCall, {
-      apply(target, thisArg, argArray) {
-        if (!settled && argArray.length >= 4 && typeof argArray[3] === 'function') {
-          const candidate = argArray[3];
-          if (isWebpackRequireFn(candidate)) {
-            finish(candidate, 'call-proxy', null);
-          }
-        }
-        return reflectApply(target, thisArg, argArray);
-      },
-    });
   }
 
   // Strategy A2: lightweight poll for dynamically initialized chunk arrays
@@ -214,6 +248,18 @@ export function installRequireCapture(options: RequireCaptureOptions = {}): Requ
     }
     tryInjectChunks('chunk-poll');
   }, pollIntervalMs);
+
+  // Strategy B: delayed Function.prototype.call proxy fallback (avoids V8 deopt on normal boots)
+  if (enableCallProxy) {
+    if (callProxyDelayMs <= 0) {
+      activateCallProxy();
+    } else {
+      callProxyTimer = setTimeout(() => {
+        callProxyTimer = null;
+        activateCallProxy();
+      }, callProxyDelayMs);
+    }
+  }
 
   timeoutTimer = setTimeout(() => {
     if (!settled) {

@@ -162,8 +162,8 @@ function renderInstallPage(manifest: ManifestData, report: BuildDistReport): str
     <h2>桌面端与手机端安装指南</h2>
     <div class="grid">
       <div class="subcard">
-        <h3>PC 桌面端（推荐 Firefox）</h3>
-        <p>安装 <strong>Violentmonkey（暴力猴）</strong> 或 Tampermonkey，点击上方「安装 / 更新油猴脚本」，打开 <a href="https://shinycolors.enza.fun/">shinycolors.enza.fun</a> 即可生效。</p>
+        <h3>PC 桌面端（Firefox / Edge / Chrome）</h3>
+        <p>Firefox 推荐 <strong>Violentmonkey</strong>；Edge / Chrome 安装 <strong>Tampermonkey</strong> 后需在 <code>edge://extensions</code> 开启「开发人员模式 / 允许用户脚本」，点击上方安装按钮后打开 <a href="https://shinycolors.enza.fun/">shinycolors.enza.fun</a>。</p>
       </div>
       <div class="subcard">
         <h3>Firefox Android / Kiwi</h3>
@@ -215,6 +215,10 @@ function renderInstallPage(manifest: ManifestData, report: BuildDistReport): str
     <details>
       <summary>切后台或切标签页时游戏 BGM 会静音怎么办？</summary>
       <p>在油猴菜单、控制面板或悬浮入口中打开 <strong>BGM 后台播放</strong>（默认关闭，随时热切换，无需刷新页面）即可保持切后台不断音。</p>
+    </details>
+    <details>
+      <summary>Edge 浏览器装好后没汉化，或者画面掉帧/卡顿怎么办？</summary>
+      <p>① 打开 <code>edge://extensions</code> 开启 <strong>开发人员模式</strong> 并在 Tampermonkey 详情中开启 <strong>允许用户脚本</strong>；② 若掉帧，请在 <code>edge://settings/privacy</code> 将 <code>shinycolors.enza.fun</code> 加入「增强安全性」例外（避免 Edge 关闭 V8 JIT），并在 <code>edge://settings/system</code> 确认开启「使用图形加速」。</p>
     </details>
     <details>
       <summary>更新脚本或数据没有立刻生效怎么办？</summary>

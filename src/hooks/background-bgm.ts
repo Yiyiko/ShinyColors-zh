@@ -1,3 +1,5 @@
+import { getPageWindow } from '../boot/page-window';
+
 export const BGM_BACKGROUND_STORAGE_KEY = 'sczh:bgmBackground';
 
 export interface BackgroundBgmOptions {
@@ -70,7 +72,7 @@ export class BackgroundBgmController {
 
   constructor(options: BackgroundBgmOptions = {}) {
     this.doc = options.doc ?? (typeof document !== 'undefined' ? document : null);
-    this.win = options.win ?? (typeof window !== 'undefined' ? window : null);
+    this.win = options.win ?? (typeof window !== 'undefined' ? getPageWindow() : null);
     this.storage =
       options.storage ??
       (typeof localStorage !== 'undefined' ? localStorage : null);

@@ -334,13 +334,15 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     const repo = createMockRepo();
     const diag = new DiagnosticsStore();
     const editor = new StoryEditorStore();
-    const fakeProto = { push: Array.prototype.push };
+    const origPush = Array.prototype.push;
+    const fakeProto = { push: origPush };
 
     const res = installApiHook(
       { modules: makeModules(), repo, diag, editor },
       { targetArrayProto: fakeProto },
     );
     expect(res.status).toBe('ok');
+    expect(fakeProto.push).not.toBe(origPush);
 
     const queue: any[] = [];
     let resolvedBody: any = null;
@@ -353,6 +355,12 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
       },
     };
     fakeProto.push.call(queue, item);
+
+    // After first API queue item, global Array.prototype.push is immediately restored for V8 60fps perf,
+    // while the singleton queue instance keeps its own lightweight push wrapper.
+    expect(fakeProto.push).toBe(origPush);
+    expect(Object.prototype.hasOwnProperty.call(queue, 'push')).toBe(true);
+    expect(diag.getSnapshot().hooks.api.detail).toContain('Array.prototype.push restored');
 
     await queue[0].resolve({
       body: {
@@ -380,7 +388,7 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
         sptBody = resp.body;
       },
     };
-    fakeProto.push.call(queue, sptItem);
+    queue.push(sptItem);
     await queue[1].resolve({
       body: {
         supportSkills: [
@@ -403,7 +411,7 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
 
     // Test myPage voice bubbles, speakerName, and producerDesk.messages
     let myPageBody: any = null;
-    fakeProto.push.call(queue, {
+    queue.push({
       method: 'post',
       path: 'myPage',
       options: {},

@@ -140,6 +140,7 @@ describe('P4 translation data pipeline', () => {
     expect(installHtml).toContain('Kiwi');
     expect(installHtml).toContain('X 浏览器');
     expect(installHtml).toContain('BGM 后台播放');
+    expect(installHtml).toContain('edge://extensions');
 
     const storyIndex = JSON.parse(fs.readFileSync(path.join(root, 'dist/story-index.json'), 'utf8'));
     expect(storyIndex).toHaveLength(2);

@@ -1,3 +1,4 @@
+export { getPageWindow } from './page-window';
 export {
   installEzgCapture,
   type EzgCaptureHandle,

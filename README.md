@@ -15,9 +15,11 @@
 - **脚本直链**：https://yiyiko.github.io/ShinyColors-zh/ShinyColors-zh.user.js
 - **备用镜像（jsDelivr）**：https://cdn.jsdelivr.net/gh/Yiyiko/ShinyColors-zh@gh-pages/ShinyColors-zh.user.js
 
-### 桌面端（推荐 Firefox + Violentmonkey）
+### 桌面端（Firefox / Edge / Chrome）
 
-1. 安装油猴管理器扩展（推荐 [Violentmonkey（暴力猴）](https://addons.mozilla.org/firefox/addon/violentmonkey/)，Chrome / Edge 亦支持 Violentmonkey / Tampermonkey）。
+1. 安装油猴管理器扩展：
+   - **Firefox（首选）**：安装 [Violentmonkey（暴力猴）](https://addons.mozilla.org/firefox/addon/violentmonkey/)。
+   - **Edge / Chrome**：安装 **Tampermonkey（篡改猴）** 或 Violentmonkey；Edge/Chrome（MV3）需到 `edge://extensions` 开启 **「开发人员模式」**（新版 Chromium 需在扩展详情页开启 **「允许用户脚本」**）。
 2. 访问 [一键安装页](https://yiyiko.github.io/ShinyColors-zh/) 点击安装脚本（后续通过 `@updateURL` 自动检查更新）。
 3. 打开游戏 https://shinycolors.enza.fun/ 即可自动加载汉化。
 
@@ -92,6 +94,9 @@
    打开 **双语字幕设置**，建议保持「按主台词时长等比例缩放次字幕速度」勾选；如需固定恒速，可取消勾选并拖动「自定义打字速度」滑块（5–60 字/秒）。
 5. **国内网络访问 GitHub Pages 或默认机翻超时怎么办？**
    数据层会自动回退至 jsDelivr 镜像，也可在菜单中填写自定义数据源 URL；实时机翻推荐使用 **智谱 BigModel (`glm-4-flash`)** 或 **硅基流动 (`Qwen2.5-7B-Instruct`)**，国内直连稳定且提供免费额度。
+6. **Edge 浏览器装好脚本没生效，或者玩起来掉帧/卡顿怎么办？**
+   - **脚本没生效**：打开 `edge://extensions`，开启 **「开发人员模式」**，并在 Tampermonkey 扩展详情中开启 **「允许用户脚本」**，随后刷新游戏页（请确保脚本已更新至 `v0.3.16+`，已全面兼容 Tampermonkey `unsafeWindow` 沙盒并移除 V8 渲染热路径劫持）。
+   - **画面掉帧/卡顿**：进入 `edge://settings/privacy`，将 `shinycolors.enza.fun` 加入 **「提高在 Web 上的安全性（增强安全性）」** 的例外列表（该功能会关闭 V8 JIT 导致 WebGL 游戏骤降至十几帧）；同时在 `edge://settings/system` 开启 **「使用图形加速」**，笔记本不插电时避免效率模式限频。
 
 ---
 

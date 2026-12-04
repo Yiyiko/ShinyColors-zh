@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WebpackModuleFactory, WebpackRequire } from '../src/boot/capture-require';
+import {
+  installRequireCapture,
+  isWebpackChunkArray,
+  scanWebpackChunkVars,
+  type WebpackModuleFactory,
+  type WebpackRequire,
+} from '../src/boot/capture-require';
 import { locateAllModules, locateModule } from '../src/locator';
 
 function createMockWebpackRequire() {
@@ -149,5 +155,59 @@ describe('P2 signature-based webpack module locator', () => {
     const res = locateModule(null, 'AOBA', { ezgFallback: fakeEzg });
     expect(res.source).toBe('ezg-boot');
     expect(res.value).toBe(fakeEzg);
+  });
+
+  it('handles cross-realm Array.prototype.push safely and defers Function.prototype.call proxy', async () => {
+    // Simulate Tampermonkey sandbox where page realm has a distinct Array.prototype.push
+    const foreignNativePush = function () {
+      return 0;
+    };
+    const ordinaryPageArray: unknown[] = [];
+    Object.defineProperty(ordinaryPageArray, 'push', {
+      configurable: true,
+      writable: true,
+      value: foreignNativePush,
+    });
+    const fakeChunkArray: unknown[] = [];
+    const fakeRequire = (() => ({})) as unknown as WebpackRequire;
+    Object.defineProperty(fakeChunkArray, 'push', {
+      configurable: true,
+      writable: true,
+      value: (entry: unknown[]) => {
+        const cb = entry[2] as (r: unknown) => void;
+        cb(fakeRequire);
+      },
+    });
+
+    expect(isWebpackChunkArray(ordinaryPageArray, foreignNativePush)).toBe(false);
+    expect(isWebpackChunkArray(fakeChunkArray, foreignNativePush)).toBe(true);
+
+    const fakeFnProto = { call: Function.prototype.call };
+    const origFnCall = fakeFnProto.call;
+    const fakePageGlobal: Record<string, unknown> = {
+      Array: { prototype: { push: foreignNativePush } },
+      Function: { prototype: fakeFnProto },
+      normalArr: ordinaryPageArray,
+    };
+
+    expect(scanWebpackChunkVars(fakePageGlobal)).toEqual([]);
+
+    const handle = installRequireCapture({
+      globalObj: fakePageGlobal,
+      pollIntervalMs: 15,
+      callProxyDelayMs: 3000,
+      timeoutMs: 2000,
+    });
+
+    // Immediately after install, Function.prototype.call must NOT be mutated (zero V8 deopt!)
+    expect(fakeFnProto.call).toBe(origFnCall);
+
+    // Chunk array appears shortly after boot -> captured cleanly via chunk-poll without ever touching call
+    fakePageGlobal.h1nbtcfobfbcco = fakeChunkArray;
+    const result = await handle.promise;
+    expect(result.method).toBe('chunk-poll');
+    expect(result.chunkVar).toBe('h1nbtcfobfbcco');
+    expect(result.require).toBe(fakeRequire);
+    expect(fakeFnProto.call).toBe(origFnCall);
   });
 });

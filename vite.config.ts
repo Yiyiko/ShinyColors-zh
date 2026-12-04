@@ -22,7 +22,7 @@ export default defineConfig({
         match: ['https://shinycolors.enza.fun/*'],
         'run-at': 'document-start',
         'inject-into': 'page',
-        grant: ['GM_registerMenuCommand', 'GM_xmlhttpRequest'],
+        grant: ['GM_registerMenuCommand', 'GM_xmlhttpRequest', 'unsafeWindow'],
         connect: [
           `${REPO_OWNER}.github.io`,
           'cdn.jsdelivr.net',
