@@ -10,6 +10,8 @@ import {
   installResourceHook,
   installStoryHook,
   installTextHook,
+  readStoryHintsFlag,
+  toggleStoryHintsFlag,
 } from './hooks';
 import { isShinyColorsGameRequire, locateAllModules } from './locator';
 import { APP_NAME, APP_VERSION } from './meta';
@@ -102,6 +104,8 @@ async function bootstrap(): Promise<void> {
     isBgmBackgroundEnabled: () => bgmController.isEnabled(),
     onToggleFloatingEntry: () => floatingEntry.toggleVisible(),
     isFloatingEntryVisible: () => floatingEntry.isVisible(),
+    onToggleStoryHints: () => toggleStoryHintsFlag(),
+    isStoryHintsEnabled: () => readStoryHintsFlag(),
     getBilingualModeLabel: () => formatBilingualModeLabel(bilingual.getMode()),
     getMtSummaryLabel: () => formatMtSummaryLabel(translator.getConfig()),
     getUntranslatedVoicesCsv: () => ({
@@ -202,7 +206,16 @@ async function bootstrap(): Promise<void> {
   });
   diag.setModules(modules);
 
-  const hookCtx = { modules, repo, diag, editor, translator, bilingual, bilingualOverlay };
+  const hookCtx = {
+    modules,
+    repo,
+    diag,
+    editor,
+    translator,
+    bilingual,
+    bilingualOverlay,
+    showStoryHints: () => readStoryHintsFlag(),
+  };
 
   // Install remaining feature hooks concurrently; each isolates its own errors
   installStoryHook(hookCtx);

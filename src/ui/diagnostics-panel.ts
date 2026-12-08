@@ -59,6 +59,8 @@ export interface DiagnosticsPanelActions {
   isBgmBackgroundEnabled?: () => boolean;
   onToggleFloatingEntry?: () => boolean;
   isFloatingEntryVisible?: () => boolean;
+  onToggleStoryHints?: () => boolean;
+  isStoryHintsEnabled?: () => boolean;
   getBilingualModeLabel?: () => string;
   getMtSummaryLabel?: () => string;
   getUntranslatedVoicesCsv?: () => { count: number; csv: string | null };
@@ -350,8 +352,11 @@ export class DiagnosticsPanel {
     const voiceInfo = this.actions?.getUntranslatedVoicesCsv?.() ?? { count: 0, csv: null };
     const bgmOn = this.actions?.isBgmBackgroundEnabled?.() ?? false;
     const fabVisible = this.actions?.isFloatingEntryVisible?.() ?? false;
+    const storyHintsOn = this.actions?.isStoryHintsEnabled?.() ?? false;
     const biLabel = this.actions?.getBilingualModeLabel?.() ?? '设置';
     const mtLabel = this.actions?.getMtSummaryLabel?.() ?? '设置';
+    const prevToolsOpen = this.shadow.getElementById('details-tools')?.hasAttribute('open') ?? false;
+    const prevTechOpen = this.shadow.getElementById('details-tech')?.hasAttribute('open') ?? false;
 
     this.shadow.innerHTML = `
       <style>
@@ -421,6 +426,8 @@ export class DiagnosticsPanel {
         details.tech summary::-webkit-details-marker { display: none; }
         details.tech[open] summary { color: #7dd3fc; margin-bottom: 7px; }
         .tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+        .tool-toggle { width: 100%; margin-bottom: 7px; }
+        .tool-sub { font-weight: 400; font-size: 10.5px; color: #94a3b8; }
         h4 { margin: 8px 0 4px; font-size: 10.5px; text-transform: uppercase; color: #94a3b8; }
         table { width: 100%; border-collapse: collapse; font-size: 11px; }
         td { padding: 3px 4px; border-bottom: 1px solid rgba(148, 163, 184, 0.16); word-break: break-word; }
@@ -492,8 +499,12 @@ export class DiagnosticsPanel {
           <div class="pills">${hookPills}</div>
         </div>
 
-        <details class="tech">
+        <details class="tech" id="details-tools" ${prevToolsOpen ? 'open' : ''}>
           <summary>▸ 译者与数据工具（CSV 导入导出 / 数据源 / 清缓存）</summary>
+          <button type="button" class="q-tile tool-toggle ${storyHintsOn ? 'active' : ''}" id="btn-story-hints">
+            <span class="q-name">进剧情底部提示弹窗<span class="tool-sub">（预览 / 机翻 / 未翻）</span></span>
+            <span class="q-val ${storyHintsOn ? '' : 'off'}">${storyHintsOn ? '已开启' : '已关闭'}</span>
+          </button>
           <div class="tool-grid">
             <button type="button" class="tool-btn" id="btn-export-story">导出当前剧情原文 CSV</button>
             <button type="button" class="tool-btn" id="btn-import-preview">导入本地剧情 CSV 预览</button>
@@ -504,7 +515,7 @@ export class DiagnosticsPanel {
           </div>
         </details>
 
-        <details class="tech" ${hasProblem ? 'open' : ''}>
+        <details class="tech" id="details-tech" ${prevTechOpen || hasProblem ? 'open' : ''}>
           <summary>▸ 底层运行详情（Boot / 模块 ID / 错误日志 ${s.errors.length}）</summary>
           <div class="muted">主包：<code>${s.boot.require.appBundle ?? '未知'}</code> · 源：<code>${s.data.source}</code> · 上游：<code>${s.data.upstreamCommit}</code></div>
           <h4>Boot 捕获</h4>
@@ -543,6 +554,13 @@ export class DiagnosticsPanel {
       const next = this.actions?.onToggleFloatingEntry?.();
       if (typeof next === 'boolean') {
         showToast(`页内悬浮入口已${next ? '显示' : '隐藏'}`, { variant: 'info' });
+      }
+      this.render();
+    });
+    this.shadow.getElementById('btn-story-hints')?.addEventListener('click', () => {
+      const next = this.actions?.onToggleStoryHints?.();
+      if (typeof next === 'boolean') {
+        showToast(`进剧情底部提示弹窗已${next ? '开启' : '关闭'}`, { variant: 'info' });
       }
       this.render();
     });

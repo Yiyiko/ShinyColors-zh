@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   BackgroundBgmController,
   BGM_BACKGROUND_STORAGE_KEY,
+  readStoryHintsFlag,
   shouldBlockBlurEvent,
-} from '../src/hooks/background-bgm';
+  STORY_HINTS_STORAGE_KEY,
+  toggleStoryHintsFlag,
+} from '../src/hooks';
 import { createDefaultMtConfig } from '../src/translate';
 import {
   computeDockedTopPx,
@@ -302,5 +305,18 @@ describe('Mobile floating entry & panel helpers', () => {
         (globalThis as Record<string, unknown>).GM_registerMenuCommand = prev;
       }
     }
+  });
+
+  it('defaults story bottom hint toasts to off and persists toggle state', () => {
+    const storage = new MemoryStorage();
+    expect(readStoryHintsFlag(storage)).toBe(false);
+
+    expect(toggleStoryHintsFlag(storage)).toBe(true);
+    expect(storage.getItem(STORY_HINTS_STORAGE_KEY)).toBe('on');
+    expect(readStoryHintsFlag(storage)).toBe(true);
+
+    expect(toggleStoryHintsFlag(storage)).toBe(false);
+    expect(storage.getItem(STORY_HINTS_STORAGE_KEY)).toBe('off');
+    expect(readStoryHintsFlag(storage)).toBe(false);
   });
 });

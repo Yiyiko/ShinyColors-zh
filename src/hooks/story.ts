@@ -30,6 +30,28 @@ function collectCommentNodes(root: unknown, out: Record<string, unknown>[], seen
   }
 }
 
+export const STORY_HINTS_STORAGE_KEY = 'sczh:storyHints';
+
+export function readStoryHintsFlag(storage?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    return store?.getItem(STORY_HINTS_STORAGE_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+export function toggleStoryHintsFlag(storage?: Pick<Storage, 'getItem' | 'setItem'>): boolean {
+  const next = !readStoryHintsFlag(storage);
+  try {
+    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    store?.setItem(STORY_HINTS_STORAGE_KEY, next ? 'on' : 'off');
+  } catch {
+    // Ignore storage restriction
+  }
+  return next;
+}
+
 export function installStoryHook(ctx: HookContext): HookInstallResult {
   const mod = ctx.modules.SCENARIO?.value as ScenarioModule | null;
   if (!mod || typeof mod.load !== 'function') {
@@ -38,7 +60,8 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
   }
 
   const origLoad = mod.load;
-  const showHints = ctx.showStoryHints ?? true;
+  const shouldShowHints = (): boolean =>
+    typeof ctx.showStoryHints === 'function' ? ctx.showStoryHints() : (ctx.showStoryHints ?? false);
 
   mod.load = async function (rawPath: string, ...rest: unknown[]) {
     const res = await origLoad.call(this, rawPath, ...rest);
@@ -137,6 +160,7 @@ export function installStoryHook(ctx: HookContext): HookInstallResult {
       let matchedTotal = stats.matchedLines + stats.matchedSelects;
       const totalAll = stats.totalLines + stats.totalSelects;
       let coveragePct = stats.coveragePct;
+      const showHints = shouldShowHints();
 
       if (!story && !preview && ctx.translator?.isStoryTranslationEnabled()) {
         if (showHints) {

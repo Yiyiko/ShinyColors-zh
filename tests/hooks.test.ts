@@ -12,6 +12,7 @@ import {
 import type { LocateResult, ModuleName } from '../src/locator';
 import { createDefaultMtConfig, RuntimeTranslator } from '../src/translate';
 import { DiagnosticsStore } from '../src/ui/diagnostics-panel';
+import * as toastMod from '../src/ui/toast';
 
 function createMockRepo(): DataRepository {
   const files: Record<string, string> = {
@@ -179,6 +180,59 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     expect(diag.getSnapshot().lastStory?.isAI).toBe(true);
     expect(diag.getSnapshot().lastStory?.translator).toContain('实时机翻');
     expect(mtHttp).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults story bottom hint toasts to off and toggles them dynamically without reload', async () => {
+    const repo = createMockRepo();
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+    editor.setPreviewCsv(
+      [
+        'id,name,text,trans',
+        '3001000000001,真乃,おはよう,本地预览译文',
+        'info,game_event_communications/400110001.json,,',
+      ].join('\n'),
+    );
+
+    const toastSpy = vi.spyOn(toastMod, 'showToast').mockImplementation(() => {});
+    try {
+      let hintsEnabled = false;
+      const scenario = {
+        load: vi.fn(async (_p: string) => [
+          { id: '3001000000001', speaker: '真乃', text: 'おはよう' },
+        ]),
+      };
+
+      installStoryHook({
+        modules: makeModules({ SCENARIO: scenario }),
+        repo,
+        diag,
+        editor,
+        showStoryHints: () => hintsEnabled,
+      });
+
+      // Off by default: neither local preview nor untranslated story pops up bottom toast
+      await scenario.load('/assets/json/game_event_communications/400110001.json');
+      await scenario.load('/assets/json/produce_events/888888.json');
+      expect(toastSpy).not.toHaveBeenCalled();
+
+      // Turn on dynamically: takes effect immediately on next story load
+      hintsEnabled = true;
+      await scenario.load('/assets/json/game_event_communications/400110001.json');
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+      expect(toastSpy.mock.calls[0][0]).toContain('正在预览本地剧情译文');
+
+      await scenario.load('/assets/json/produce_events/888888.json');
+      expect(toastSpy).toHaveBeenCalledTimes(2);
+      expect(toastSpy.mock.calls[1][0]).toContain('该剧情暂无中文译文');
+
+      // Turn back off dynamically: silenced again
+      hintsEnabled = false;
+      await scenario.load('/assets/json/game_event_communications/400110001.json');
+      expect(toastSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      toastSpy.mockRestore();
+    }
   });
 
   it('installs phrase hook safely before init() is called', async () => {

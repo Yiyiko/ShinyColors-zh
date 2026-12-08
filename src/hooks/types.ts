@@ -20,5 +20,5 @@ export interface HookContext {
   translator?: RuntimeTranslator;
   bilingual?: BilingualStore;
   bilingualOverlay?: BilingualOverlay;
-  showStoryHints?: boolean;
+  showStoryHints?: boolean | (() => boolean);
 }
