@@ -5,6 +5,8 @@ on:
     # Daily at 20:00 UTC (04:00 Beijing Time)
     - cron: '0 20 * * *'
   workflow_dispatch:
+  repository_dispatch:
+    types: [sync-upstream]
   push:
     branches: [main]
     paths:
@@ -12,6 +14,7 @@ on:
       - 'pipeline/**'
       - 'data/local/**'
       - 'data/ai/**'
+      - 'data/sync-trigger.json'
       - 'package.json'
       - 'vite.config.ts'
       - '.github/workflows/sync-and-deploy.yml'
