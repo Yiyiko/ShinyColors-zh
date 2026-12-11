@@ -7,6 +7,7 @@ import {
   getTypewriterIntervalMs,
 } from '../core/bilingual';
 import { PixiTextMatcher, STORY_TAG_MARKER } from '../core/text-matcher';
+import { SCZH_FONTS_READY_EVENT } from './font';
 import type { HookContext, HookInstallResult } from './types';
 
 interface EzgTextStyleLike {
@@ -35,6 +36,7 @@ interface EzgTextProto extends EzgContainerLike {
   updateText?: (respectDirty?: boolean) => unknown;
   _text?: string;
   text?: string;
+  dirty?: boolean;
   x?: number;
   y?: number;
   position?: { x: number; y: number };
@@ -49,6 +51,9 @@ interface EzgTextCtor {
 
 interface EzgLike {
   Text?: EzgTextCtor;
+  TextMetrics?: {
+    _fonts?: Record<string, unknown>;
+  };
 }
 
 interface SavedBaseTextState {
@@ -708,7 +713,50 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
 
     if (typeof proto.updateText === 'function') {
       const origUpdateText = proto.updateText;
+      let fontsReady =
+        typeof window !== 'undefined' &&
+        Boolean((window as unknown as Record<string, unknown>).__SCZH_FONTS_READY__);
+      const preFontRefs: WeakRef<EzgTextProto>[] = [];
+      const trackedPreFont = new WeakSet<object>();
+
+      if (typeof window !== 'undefined' && !fontsReady && typeof WeakRef === 'function') {
+        const onFontsReady = (): void => {
+          fontsReady = true;
+          // Clear PixiJS cached font metrics so updated webfont ascent/descent take effect cleanly
+          const metricsCache = ezg?.TextMetrics?._fonts;
+          if (metricsCache && typeof metricsCache === 'object') {
+            for (const k of Object.keys(metricsCache)) {
+              delete metricsCache[k];
+            }
+          }
+          const refs = preFontRefs.splice(0, preFontRefs.length);
+          for (const ref of refs) {
+            const obj = ref.deref();
+            if (!obj || obj.destroyed) continue;
+            if (typeof obj._text !== 'string' || obj._text.length === 0) continue;
+            try {
+              obj.dirty = true;
+              origUpdateText.call(obj, false);
+            } catch {
+              // Skip detached/partially-initialized display objects
+            }
+          }
+        };
+        window.addEventListener(SCZH_FONTS_READY_EVENT, onFontsReady, { once: true });
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => {
+            fontsReady = true;
+            preFontRefs.length = 0;
+          }, 15000);
+        }
+      }
+
       proto.updateText = function (this: EzgTextProto, respectDirty?: boolean) {
+        if (!fontsReady && typeof WeakRef === 'function' && preFontRefs.length < 300 && !trackedPreFont.has(this)) {
+          trackedPreFont.add(this);
+          preFontRefs.push(new WeakRef(this));
+        }
+
         if (!inBilingualSync && !auxObjects.has(this) && typeof this._text === 'string' && this._text.length > 0) {
           const isStoryTagged = this._text.startsWith(STORY_TAG_MARKER);
           const bilingual = ctx.bilingual;

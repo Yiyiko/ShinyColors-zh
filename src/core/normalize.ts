@@ -43,7 +43,7 @@ export function encodeCsvNewlines(str: string | null | undefined): string {
  * Normalize runtime text newlines for dictionary lookup.
  */
 export function normalizeLookupText(str: string | null | undefined): string {
-  return trimSpaces(str).replace(/\r\n?/g, '\n').replace(/\n{2,}/g, '\n');
+  return trimSpaces(str).normalize('NFC').replace(/\r\n?/g, '\n').replace(/\n{2,}/g, '\n');
 }
 
 export function stripBom(text: string): string {

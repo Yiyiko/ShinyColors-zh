@@ -30,9 +30,15 @@ description: >-
 3. **Clean Redraw for New / Untranslated Sprites Only**:
    - Decode `data/upstream/font/yuanti.woff2` to a scratch `.ttf` via `fontTools.ttLib.TTFont`.
    - Keep borders, slanted frames, sparkles, and icons intact: restrict inpainting strictly inside the interior glyph mask (connected to text stroke pixels) — never sample across transparent or outer borders.
+   - **NEVER use loose `G > 165` / rectangular TELEA inpainting on glossy pink, purple, or blue buttons!** That destroys top diagonal sheen, halftone dots, and sparkles into flat rectangular blotches. Instead, ALWAYS reconstruct a spotless blank base first using one of:
+     1. **Cross-splicing clean halves** from identical official buttons with different text `y` positions (e.g., `148×70` pink gloss button: top from mid-text button + bottom from top-text button + 45° diagonal phase-preserving fill);
+     2. **Phase-exact periodic halftone tiling (`x % 4`)** from untouched left/right margins (e.g., `108×38` pink buttons and `124×44` / `164×44` pink tabs);
+     3. **Curve-fitted gloss reconstruction** (for smooth curved-sheen `114×90` pink/purple cards: fit the gloss arc `x(y)` from clean top/bottom rows and interpolate left/right colors cleanly, or borrow clean top from `my_page_parts/common_menu_produce_button`).
+   - Preserve original vertical text alignment (e.g., buttons whose bottom half holds a dynamic counter like `決定`, `テンション決定`, `スキップする` MUST keep Chinese text in the upper half at `cy ≈ 18.5–19.0`).
    - Render Chinese text at **4x supersampling (SSAA)** with `LANCZOS` downsampling, matching original stroke width, stroke color, and vertical baseline.
 
-4. **Visual QA & Release**:
-   - Save a 2x zoomed side-by-side preview (`original | before | rebuilt`) in the conversation scratch directory and inspect every modified button with `read_file` before committing.
+4. **Mandatory Pre-Publish 3x Visual QA & Second-Pass Polish Gate**:
+   - Before EVERY commit/release, generate a **3x zoomed** side-by-side preview (`original | rebuilt`) covering **every modified button** (with a dedicated 3x strip for all glossy pink/purple/blue buttons) in the conversation scratch directory and inspect EVERY SINGLE ONE with `read_file`.
+   - Never publish a first pass that still has flat color patches, corner smears, broken diagonal sheen, semi-transparent alpha ghosts, or misaligned text — run a dedicated polish pass and re-inspect at 3x until every glossy button is spotless.
    - Update the matching row in `data/local/etc/image.csv` with the real integer version from `.meta.json`.
    - Run full release verification (see `sczh-data-release` skill).

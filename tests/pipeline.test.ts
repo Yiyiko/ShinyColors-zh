@@ -118,6 +118,8 @@ describe('P4 translation data pipeline', () => {
     write('data/local/etc/image.csv', 'name,url,version\nimages/ui/my_page/parts.json_image,my_page_parts.png,50\n');
     write('data/upstream/image/my_page_parts.png', 'OLD_IMG');
     write('data/local/image/my_page_parts.png', 'NEW_V50_IMG');
+    write('data/upstream/font/heiti.woff2', 'OLD_FONT');
+    write('data/local/font/heiti.woff2', 'NEW_UNIFIED_FONT');
 
     const { manifest, report } = buildDataDist({ rootDir: root });
 
@@ -165,6 +167,7 @@ describe('P4 translation data pipeline', () => {
     expect(imageCsv).toContain('images/ui/my_page/parts.json_image,my_page_parts.png,50');
     expect(imageCsv).toContain('images/ui/album/parts.json_image,album_parts.png,19');
     expect(fs.readFileSync(path.join(root, 'dist/data/image/my_page_parts.png'), 'utf8')).toBe('NEW_V50_IMG');
+    expect(fs.readFileSync(path.join(root, 'dist/data/font/heiti.woff2'), 'utf8')).toBe('NEW_UNIFIED_FONT');
   });
 
   it('fills only empty trans rows in upstream stories via story-patches.csv with local > ai priority', () => {
@@ -250,5 +253,59 @@ describe('P4 translation data pipeline', () => {
     expect(report.stats.upstreamStories).toBe(1);
     expect(report.stats.aiStories).toBe(1);
     expect(report.stats.supersededAiCount).toBe(1);
+  });
+
+  it('row-merges etc/*.csv with upstream > local > ai > .upstream-ai while preserving etc/image.csv local priority', () => {
+    const root = makeTmp();
+    const write = (rel: string, content: string) => {
+      const full = path.join(root, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf8');
+    };
+
+    write('package.json', JSON.stringify({ version: '0.3.18' }));
+    // Stale .upstream-ai common.csv must be overridden by repo data/ai/common.csv and data/local/common.csv
+    write('data/upstream/.upstream-ai/common.csv', 'text,trans\nフォトカード,照片卡\n変更,更换\n旧词条,旧译文\n');
+    write('data/ai/common.csv', 'text,trans\nフォトカード,卡牌\n変更,变更\n');
+    write('data/local/common.csv', 'text,trans\nテクニック,技术\n');
+
+    // etc/idol-name.csv row merge: upstream > local
+    write('data/upstream/etc/idol-name.csv', 'name,trans\n櫻木 真乃,樱木 真乃\n');
+    write('data/local/etc/idol-name.csv', 'name,trans\n櫻木 真乃,不应覆盖上游\n櫻木真乃,樱木真乃\n鈴木羽那,铃木羽那\n');
+
+    // etc/support-skill.csv row merge: upstream > local
+    write('data/upstream/etc/support-skill.csv', 'text,trans,type\nメンタル,Mental,noun\n');
+    write('data/local/etc/support-skill.csv', 'text,trans,type\nメンタルの減少量％CUT,Mental减少量％CUT,\n');
+
+    // local-only etc/poker.csv emitted to dist/data/etc/poker.csv
+    write('data/local/etc/poker.csv', 'text,trans,type\nハイカード,高牌,hand\n');
+
+    // etc/image.csv MUST still prioritize local > upstream
+    write('data/upstream/etc/image.csv', 'name,url,version\nimages/ui/poker/parts.json_image,poker_parts.png,1\n');
+    write('data/local/etc/image.csv', 'name,url,version\nimages/ui/poker/parts.json_image,poker_parts.png,5\n');
+
+    const { manifest } = buildDataDist({ rootDir: root });
+    expect(manifest.files['data/etc/poker.csv']).toBeTruthy();
+
+    const commonCsv = fs.readFileSync(path.join(root, 'dist/data/common.csv'), 'utf8');
+    expect(commonCsv).toContain('フォトカード,卡牌');
+    expect(commonCsv).not.toContain('照片卡');
+    expect(commonCsv).toContain('変更,变更');
+    expect(commonCsv).not.toContain('更换');
+    expect(commonCsv).toContain('テクニック,技术');
+    expect(commonCsv).toContain('旧词条,旧译文');
+
+    const idolNameCsv = fs.readFileSync(path.join(root, 'dist/data/etc/idol-name.csv'), 'utf8');
+    expect(idolNameCsv).toContain('櫻木 真乃,樱木 真乃');
+    expect(idolNameCsv).not.toContain('不应覆盖上游');
+    expect(idolNameCsv).toContain('櫻木真乃,樱木真乃');
+    expect(idolNameCsv).toContain('鈴木羽那,铃木羽那');
+
+    const supportCsv = fs.readFileSync(path.join(root, 'dist/data/etc/support-skill.csv'), 'utf8');
+    expect(supportCsv).toContain('メンタル,Mental,noun');
+    expect(supportCsv).toContain('メンタルの減少量％CUT,Mental减少量％CUT,');
+
+    const imageCsv = fs.readFileSync(path.join(root, 'dist/data/etc/image.csv'), 'utf8');
+    expect(imageCsv).toContain('images/ui/poker/parts.json_image,poker_parts.png,5');
   });
 });

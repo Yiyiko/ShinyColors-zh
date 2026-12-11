@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileTemplateCsv, TemplateTextMatcher } from '../src/core/template-matcher';
 
@@ -53,5 +55,45 @@ describe('TemplateTextMatcher (community text,trans,type rules)', () => {
     expect(matcher.translate('あたたかい朝')).toBe('あたたかい朝');
     // Second miss hits negative cache and returns identical text
     expect(matcher.translate('あたたかい朝')).toBe('あたたかい朝');
+  });
+
+  it('normalizes NFD Japanese dakuten to NFC so game API unit names match NFC dictionary entries', () => {
+    const csv = [
+      'text,trans,type',
+      '放課後クライマックスガールズ,放课后Climax Girls,unit',
+      'デュエット[$unit],二重奏[$1],',
+    ].join('\n');
+
+    const matcher = new TemplateTextMatcher(compileTemplateCsv(csv));
+    // NFD decomposed カ + ゙ (U+30AB U+3099)
+    const nfdUnit = '放課後クライマックスカ\u3099ールス\u3099';
+    expect(matcher.translate(nfdUnit)).toBe('放课后Climax Girls');
+    expect(matcher.translate(`デュエット[${nfdUnit}]`)).toBe('二重奏[放课后Climax Girls]');
+  });
+
+  it('translates compound 283 Stage passive skills using data/local/etc/poker.csv', () => {
+    const pokerCsv = fs.readFileSync(path.resolve('data/local/etc/poker.csv'), 'utf8');
+    const matcher = new TemplateTextMatcher(compileTemplateCsv(pokerCsv));
+
+    expect(
+      matcher.translate('ユニットが3種類以上で、確定した役にストレートを含む場合、センス×1.40'),
+    ).toBe('组合达到3种以上且确定的牌型包含顺子时，美感×1.40');
+    expect(
+      matcher.translate('組合が3種類以上で、確定した役にストレートを含む場合、センス×1.40'),
+    ).toBe('组合达到3种以上且确定的牌型包含顺子时，美感×1.40');
+    expect(
+      matcher.translate('Danceが1200以上で、確定した役にスリーカードを含む場合、センス+13'),
+    ).toBe('Dance达到1200以上且确定的牌型包含三条时，美感+13');
+    expect(
+      matcher.translate('Danceが1200以上で、確定した役にスリーカードを含む場合、センス＋21'),
+    ).toBe('Dance达到1200以上且确定的牌型包含三条时，美感＋21');
+    expect(
+      matcher.translate('残り変更回数が2回以下で、確定した役がフラッシュの場合、センス×1.5'),
+    ).toBe('剩余变更次数为2次以下且确定的牌型为同花时，美感×1.5');
+    expect(
+      matcher.translate('ストレイが2人以上の場合、ストレイの人数に応じて、テクニック+12'),
+    ).toBe('Straylight达到2人以上时，根据Straylight的人数，技术+12');
+    expect(matcher.translate('スリーカードSⅠ')).toBe('三条SⅠ');
+    expect(matcher.translate('{pos1}')).toBe('星辰');
   });
 });

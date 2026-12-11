@@ -71,8 +71,8 @@ export function mergeStoryLayers(options: {
   const tiers: Array<{ tier: DataLayerTier; dir?: string }> = [
     { tier: 'upstream', dir: options.upstreamDir },
     { tier: 'local', dir: options.localDir },
-    { tier: 'ai', dir: options.upstreamAiDir },
     { tier: 'ai', dir: options.aiDir },
+    { tier: 'ai', dir: options.upstreamAiDir },
   ];
 
   for (const { tier, dir } of tiers) {
@@ -123,7 +123,7 @@ export function mergeStoryLayers(options: {
   }
 
   const patchFiles: string[] = [];
-  for (const dir of [options.localDir, options.upstreamAiDir, options.aiDir]) {
+  for (const dir of [options.localDir, options.aiDir, options.upstreamAiDir]) {
     if (!dir) continue;
     const p = path.join(dir, 'story-patches.csv');
     if (fs.existsSync(p)) patchFiles.push(p);
@@ -232,8 +232,14 @@ export function mergeCsvRowsByPriority(
       header: true,
       skipEmptyLines: true,
     });
-    if (!headerFields && parsed.meta.fields && parsed.meta.fields.length > 0) {
-      headerFields = parsed.meta.fields;
+    if (parsed.meta.fields && parsed.meta.fields.length > 0) {
+      if (!headerFields) {
+        headerFields = [...parsed.meta.fields];
+      } else {
+        for (const field of parsed.meta.fields) {
+          if (!headerFields.includes(field)) headerFields.push(field);
+        }
+      }
     }
     for (const row of parsed.data) {
       const key = trimSpaces(row[keyColumn]);

@@ -1,0 +1,12 @@
+text,trans,type
+極小,极小幅,level
+特大,特大幅,level
+小,小幅,level
+中,中幅,level
+大,大幅,level
+ラジオ収録,广播收录,noun
+雑誌撮影,杂志摄影,noun
+$noun滞在率が$levelUP,$1停留率$2UP,
+発動タームでのメンタルの減少量を$uk％CUT,发动时的Mental减少量$1％CUT,
+メンタルの減少量％CUT,Mental减少量％CUT,
+発動タームでの$noun＋$uk％,发动时的$1＋$2％,

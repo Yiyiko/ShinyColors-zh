@@ -64,6 +64,7 @@ export class DataRepository {
   private pictureMapPromise: Promise<Map<string, string>> | null = null;
   private imageMapPromise: Promise<Map<string, ImageRule>> | null = null;
   private kvPromises = new Map<string, Promise<Map<string, string>>>();
+  private idolNameMapPromise: Promise<Map<string, string>> | null = null;
   private compactVoiceMapPromise: Promise<Map<string, string>> | null = null;
   private profileMapPromise: Promise<Map<string, Record<string, string>>> | null = null;
   private templatePromises = new Map<string, Promise<TemplateTextMatcher>>();
@@ -244,7 +245,22 @@ export class DataRepository {
   }
 
   getIdolNameMap(): Promise<Map<string, string>> {
-    return this.getKeyValueMap('data/etc/idol-name.csv', 'name', 'trans');
+    if (!this.idolNameMapPromise) {
+      this.idolNameMapPromise = this.getKeyValueMap('data/etc/idol-name.csv', 'name', 'trans').then(
+        (base) => {
+          const expanded = new Map<string, string>(base);
+          for (const [k, v] of base) {
+            const compactK = k.replace(/[\s\u3000]+/g, '');
+            const compactV = v.replace(/[\s\u3000]+/g, '');
+            if (compactK && compactK !== k && !expanded.has(compactK)) {
+              expanded.set(compactK, compactV);
+            }
+          }
+          return expanded;
+        },
+      );
+    }
+    return this.idolNameMapPromise;
   }
 
   async getProfileMap(): Promise<Map<string, Record<string, string>>> {
@@ -345,6 +361,7 @@ export class DataRepository {
     this.pictureMapPromise = null;
     this.imageMapPromise = null;
     this.kvPromises.clear();
+    this.idolNameMapPromise = null;
     this.compactVoiceMapPromise = null;
     this.profileMapPromise = null;
     this.templatePromises.clear();

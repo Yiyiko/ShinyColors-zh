@@ -1,0 +1,133 @@
+text,trans,type
+Vocal,Vocal,stat
+Dance,Dance,stat
+Visual,Visual,stat
+メンタル,Mental,stat
+ボーカル,Vocal,jpstat
+ダンス,Dance,jpstat
+ビジュアル,Visual,jpstat
+Leader,Leader,jpstat
+Center,Center,jpstat
+銅,铜,grade
+銀,银,grade
+金,金,grade
+虹,虹,grade
+イルミネーションスターズ,illumination STARS,unit
+アンティーカ,L'Antica,unit
+放課後クライマックスガールズ,放课后Climax Girls,unit
+アルストロメリア,ALSTROEMERIA,unit
+ストレイライト,Straylight,unit
+ノクチル,noctchill,unit
+シーズ,SHHis,unit
+コメティック,CoMETIK,unit
+B小町,B小町,unit
+２８３プロ,283事务所,unit
+衣装解放数,服装解锁数,text
+累計特訓数,累计特训数,text
+累計ファン数,累计粉丝数,text
+マイコレ\nアイドル数,MyColle\n偶像数,text
+エリアEX,区域EX,text
+グループA,小组A,text
+グループB,小组B,text
+グループC,小组C,text
+グループD,小组D,text
+グループS,小组S,text
+快晴,晴朗,text
+晴れ,晴天,text
+くもり,多云,text
+雨,雨天,text
+キュート,可爱,text
+クール,酷炫,text
+ポジティブ,积极,text
+リラックス,放松,text
+エモーショナル,感性,text
+ハイペース,快节奏,text
+ミドルペース,中节奏,text
+スローペース,慢节奏,text
+特殊行動なし。,无特殊行动。,text
+ステージに勝利する,赢得舞台胜利,text
+マッチライブで施設強化に使用するアイテム,在Match Live中用于强化设施的道具,text
+ブロンズトロフィー【スコア】,青铜奖杯【分数】,text
+シルバートロフィー【スコア】,白银奖杯【分数】,text
+ゴールドトロフィー【スコア】,黄金奖杯【分数】,text
+プラチナトロフィー【スコア】,白金奖杯【分数】,text
+シルバーアイドル,白银偶像,text
+ゴールドアイドル,黄金偶像,text
+アルティメイトアイドル,终极偶像,text
+メジャーアイドル,主流偶像,text
+スーパーアイドル,超级偶像,text
+トップアイドル,顶级偶像,text
+初PERFECT,初次PERFECT,text
+完全勝利,完全胜利,text
+完全無欠,完美无缺,text
+常勝無敗,常胜不败,text
+満足度100％,满足度100%,text
+ボーカルスタジオ【マッチライブ専用】,声乐录音室【Match Live专用】,text
+ダンススタジオ【マッチライブ専用】,舞蹈排练室【Match Live专用】,text
+ビジュアルスタジオ【マッチライブ専用】,形象摄影室【Match Live专用】,text
+収録スタジオ【マッチライブ専用】,收录录音室【Match Live专用】,text
+ch.配信スタジオ【マッチライブ専用】,ch.直播室【Match Live专用】,text
+ショップイベントステージ【マッチライブ専用】,店铺活动舞台【Match Live专用】,text
+プロモスタジオ【マッチライブ専用】,宣传摄影室【Match Live专用】,text
+ファンからのレターボックス【マッチライブ専用】,粉丝来信箱【Match Live专用】,text
+ドラムセット【マッチライブ専用】,架子鼓【Match Live专用】,text
+ボーカルスタジオ【プロデュース専用】,声乐录音室【培育专用】,text
+ダンススタジオ【プロデュース専用】,舞蹈排练室【培育专用】,text
+ビジュアルスタジオ【プロデュース専用】,形象摄影室【培育专用】,text
+収録スタジオ【プロデュース専用】,收录录音室【培育专用】,text
+MATCH LIVE~$num年$num月~,MATCH LIVE～$1年$2月～,exp
+エリア$numクリア,通关区域$1,exp
+エリア$numの有名人,区域$1的名人,exp
+エリア$num達成度$percent,区域$1达成度$2,exp
+初めてエリア$numをクリアした,首次通关区域$1,exp
+エリア$num,区域$1,exp
+ステージ$num,舞台$1,exp
+$numターム以上勝利してクリアする,获胜$1回合以上并通关,exp
+最終累計スコア$num以上で勝利する,最终累计分数达到$1以上并获胜,exp
+「$uk」をクリア,通关“$1”,exp
+スコア$num以上を獲得,获得分数$1以上,exp
+ハイスコアランキングで特定順位$num位以上に入賞,在高分排行榜中进入前$1名,exp
+累計イベントptランキングで特定順位$num位以上に入賞,在累计活动pt排行榜中进入前$1名,exp
+累計イベントptランキングで特定順位$num位に入賞,在累计活动pt排行榜中进入前$1名,exp
+ステージ勝利数が$num勝以上,舞台胜利次数达到$1胜以上,exp
+PERFECT WIN $num回目,PERFECT WIN 第$1次,exp
+★を$num個集めた,收集$1个★,exp
+$num勝,$1胜,exp
+Voスタジオ【PR】Lv.$num,Vo录音室【PR】Lv.$1,exp
+Daスタジオ【PR】Lv.$num,Da排练室【PR】Lv.$1,exp
+Viスタジオ【PR】Lv.$num,Vi摄影室【PR】Lv.$1,exp
+収録スタジオ【PR】Lv.$num,收录室【PR】Lv.$1,exp
+VoスタジオLv.$num,Vo录音室Lv.$1,exp
+DaスタジオLv.$num,Da排练室Lv.$1,exp
+ViスタジオLv.$num,Vi摄影室Lv.$1,exp
+収録スタジオLv.$num,收录室Lv.$1,exp
+ch.配信スタジオLv.$num,ch.直播室Lv.$1,exp
+ショップイベントステージLv.$num,店铺活动舞台Lv.$1,exp
+プロモスタジオLv.$num,宣传室Lv.$1,exp
+レターボックスLv.$num,来信箱Lv.$1,exp
+ドラムセットLv.$num,架子鼓Lv.$1,exp
+ボーカルスタジオ【$uk】Lv.$num,声乐录音室【$1】Lv.$2,exp
+ダンススタジオ【$uk】Lv.$num,舞蹈排练室【$1】Lv.$2,exp
+ビジュアルスタジオ【$uk】Lv.$num,形象摄影室【$1】Lv.$2,exp
+収録スタジオ【$uk】Lv.$num,收录录音室【$1】Lv.$2,exp
+ch.配信スタジオ【$uk】Lv.$num,ch.直播室【$1】Lv.$2,exp
+ショップイベントステージ【$uk】Lv.$num,店铺活动舞台【$1】Lv.$2,exp
+プロモスタジオ【$uk】Lv.$num,宣传摄影室【$1】Lv.$2,exp
+ファンからのレターボックス【$uk】Lv.$num,粉丝来信箱【$1】Lv.$2,exp
+ドラムセット【$uk】Lv.$num,架子鼓【$1】Lv.$2,exp
+$jpstat用ペンライト【$grade】,$1用应援棒【$2】,exp
+$jpstat用手紙【$grade】,$1用信件【$2】,exp
+マイク【$grade】,麦克风【$1】,exp
+シューズ【$grade】,舞鞋【$1】,exp
+コスメ【$grade】,化妆品【$1】,exp
+レベルアップで効果を発揮（$stat＋効果）,升级即可发挥效果（$1＋效果）,exp
+レベルアップで効果を発揮（$statアピール＋効果）,升级即可发挥效果（$1 Appeal＋效果）,exp
+レベルアップで効果を発揮（メンタルダメージCUT効果）,升级即可发挥效果（Mental伤害减免效果）,text
+レベルアップで効果を発揮（獲得ptUP効果）,升级即可发挥效果（获得ptUP效果）,text
+レベルアップで効果を発揮（PERFECT率UP効果）,升级即可发挥效果（PERFECT率UP效果）,text
+全アイドルの$stat基礎能力を$num【マッチライブ】,全体偶像的$1基础能力$2【Match Live】,exp
+メンタルダメージを$numCUT【マッチライブ】,Mental伤害减免$1【Match Live】,exp
+$statアピール値$percent【マッチライブ】,$1 Appeal值$2【Match Live】,exp
+獲得ptに補正$percent【マッチライブ】,获得pt补正$1【Match Live】,exp
+ライブスキルのPERFECT率を上昇$percent【マッチライブ】,演出技能的PERFECT率提升$1【Match Live】,exp
+$stat基礎能力値を$num【プロデュース】,$1基础能力值$2【培育】,exp

@@ -248,7 +248,7 @@ export function buildDataDist(options: BuildDistOptions): {
   const localDir = path.join(rootDir, 'data', 'local');
   const aiDir = path.join(rootDir, 'data', 'ai');
   const priorityDirs = hasUpstreamAi
-    ? [upstreamDir, localDir, upstreamAiDir, aiDir]
+    ? [upstreamDir, localDir, aiDir, upstreamAiDir]
     : [upstreamDir, localDir, aiDir];
 
   fs.mkdirSync(distDir, { recursive: true });
@@ -311,18 +311,51 @@ export function buildDataDist(options: BuildDistOptions): {
     writeTextUtf8(path.join(distDataDir, 'type-text.csv'), mergedTypeText);
   }
 
-  // 4. Copy & overlay etc/*.csv, picture/, font/ (upstream highest for text tables)
-  // For UI image atlases & etc/image.csv, local overrides upstream so freshly redrawn
-  // newer-version UI atlases supersede outdated upstream atlases.
-  const overlayOrder = [aiDir, localDir, upstreamDir];
+  // 4. Copy & overlay etc/, picture/ (upstream highest for raw files),
+  // then row-merge structured etc/*.csv tables with priority upstream > local > ai > .upstream-ai.
+  // For UI image atlases, etc/image.csv, and font/ (.woff2), local overrides upstream so freshly
+  // redrawn UI atlases and unified HD fonts supersede outdated upstream assets.
+  const overlayOrder = hasUpstreamAi
+    ? [upstreamAiDir, aiDir, localDir, upstreamDir]
+    : [aiDir, localDir, upstreamDir];
   for (const dir of overlayOrder) {
     copyTree(path.join(dir, 'etc'), path.join(distDataDir, 'etc'));
     copyTree(path.join(dir, 'picture'), path.join(distDataDir, 'picture'));
-    copyTree(path.join(dir, 'font'), path.join(distDataDir, 'font'));
+  }
+
+  const ETC_KEY_COLS: Record<string, { keyCol: string; valCol: string }> = {
+    'idol-name.csv': { keyCol: 'name', valCol: 'trans' },
+    'speaker-icon.csv': { keyCol: 'name', valCol: 'id' },
+    'caiyun-prefix.csv': { keyCol: 'text', valCol: 'fixed' },
+    'noun-fix.csv': { keyCol: 'text', valCol: 'fixed' },
+  };
+  const etcCsvNames = new Set<string>();
+  for (const dir of priorityDirs) {
+    const etcDir = path.join(dir, 'etc');
+    if (!fs.existsSync(etcDir)) continue;
+    for (const entry of fs.readdirSync(etcDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.csv')) continue;
+      if (entry.name === 'image.csv' || entry.name === 'text.csv') continue;
+      etcCsvNames.add(entry.name);
+    }
+  }
+  for (const csvName of Array.from(etcCsvNames).sort()) {
+    const contents: string[] = [];
+    for (const dir of priorityDirs) {
+      const f = path.join(dir, 'etc', csvName);
+      if (fs.existsSync(f)) contents.push(readTextUtf8(f));
+    }
+    if (contents.length === 0) continue;
+    const spec = ETC_KEY_COLS[csvName] ?? { keyCol: 'text', valCol: 'trans' };
+    const merged = mergeCsvRowsByPriority(contents, spec.keyCol, spec.valCol);
+    if (merged) {
+      writeTextUtf8(path.join(distDataDir, 'etc', csvName), merged);
+    }
   }
 
   for (const dir of [aiDir, upstreamDir, localDir]) {
     copyTree(path.join(dir, 'image'), path.join(distDataDir, 'image'));
+    copyTree(path.join(dir, 'font'), path.join(distDataDir, 'font'));
   }
 
   // Merge etc/image.csv by `name` with local taking precedence over upstream

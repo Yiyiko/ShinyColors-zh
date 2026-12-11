@@ -4,6 +4,7 @@ import { DataRepository } from '../src/data/repository';
 import { StoryEditorStore } from '../src/dev/story-editor';
 import {
   installApiHook,
+  installFontHook,
   installPhraseHook,
   installResourceHook,
   installStoryHook,
@@ -35,11 +36,16 @@ function createMockRepo(): DataRepository {
         'data/title.csv': 'h_ttl',
         'data/profile.csv': 'h_prf',
         'data/etc/support-skill.csv': 'h_ssk',
+        'data/etc/grad-skill.csv': 'h_gsk',
         'data/etc/ex-skill.csv': 'h_exk',
         'data/etc/idol-filter.csv': 'h_flt',
+        'data/etc/poker.csv': 'h_pkr',
+        'data/etc/joint-fes.csv': 'h_jfs',
         'data/etc/image.csv': 'h_img',
         'data/image/album_parts.webp': 'h_img1',
         'data/picture/card/1.jpg': 'h_pic1',
+        'data/font/heiti.woff2': 'h_fnt1',
+        'data/font/yuanti.woff2': 'h_fnt2',
       },
     }),
     'story-index.json': JSON.stringify([['mypage_communications/1001.json', 'abcd1234']]),
@@ -59,12 +65,94 @@ function createMockRepo(): DataRepository {
     'data/etc/idol-name.csv': 'name,trans\n櫻木真乃,樱木真乃\n風野 灯織,风野 灯织\n',
     'data/etc/mission.csv': 'text,trans,type\nフェスをプレイしよう,进行1次Fes,text\n',
     'data/etc/item.csv': 'text,trans,type\nキーホルダー,钥匙链,text\n',
-    'data/skill.csv': 'text,trans,type\nVocal,Vo,noun\n$noun$percentUP,$1提升$2,\n',
+    'data/skill.csv': [
+      'text,trans,type',
+      'Vocal,Vo,noun',
+      '編成アイドル,编成偶像,noun',
+      '$noun$percentUP,$1提升$2,',
+      '$nameのアピール倍率$num倍UP,$1的Appeal倍率$2倍UP,',
+      'デュエット[$noun],二重奏[$1],',
+      '[コスト:$num],[消耗:$1],',
+      'プラスアピール,Plus Appeal,',
+      'グローアップアピール,Grow Up Appeal,',
+    ].join('\n') + '\n',
     'data/title.csv': 'text,trans,type\nW.I.N.G.編,W.I.N.G.篇,text\n',
     'data/profile.csv': 'id,unit,hobby\n1,illumination STARS,散步\n',
-    'data/etc/support-skill.csv': 'text,trans,type\nプロデュース開始時に絆$num,培育开始时羁绊$1,\n',
+    'data/etc/support-skill.csv': [
+      'text,trans,type',
+      'プロデュース開始時に絆$num,培育开始时羁绊$1,',
+      '一緒に$nounをすると$noun$num,一起参加$1时$2$3,',
+      '発動タームでの$nounの$nounを＋$uk％,发动时的$1的$2＋$3％,',
+      '$noun％UP,$1％UP,',
+      'ボーカルレッスン,声乐课,noun',
+      '集中力,集中力,noun',
+      'ライブスキル,演出技能,noun',
+      'PERFECT確率,PERFECT概率,noun',
+    ].join('\n') + '\n',
+    'data/etc/grad-skill.csv': [
+      'text,trans,type',
+      'すべての$nounを$percent,所有的$1$2,',
+      'アピール値,Appeal值,noun',
+    ].join('\n') + '\n',
     'data/etc/ex-skill.csv': 'text,trans,type\n$noun初期値,$1初始值,\nVocal,Vo,noun\n',
-    'data/etc/idol-filter.csv': 'text,trans,type\nボーカルマスタリー,Vo精通,text\n',
+    'data/etc/idol-filter.csv': [
+      'text,trans',
+      'ボーカルマスタリー,Vo精通',
+      'アピールUP,Appeal UP',
+      '快晴,晴朗',
+      'キュート,可爱',
+      'ハイペース,快节奏',
+      'ダンスアドバイス,舞蹈建议',
+      'ダンス用のアドバイス,舞蹈用建议',
+      'メンタル UP,Mental UP',
+      'ステータス,属性',
+    ].join('\n') + '\n',
+    'data/etc/poker.csv': [
+      'text,trans,type',
+      'ワンペア,一对,hand',
+      'スリーカード,三条,hand',
+      'フラッシュ,同花,hand',
+      'Ⅰ,Ⅰ,roman',
+      'Ⅲ,Ⅲ,roman',
+      'テクニック,技术,text',
+      'センス,美感,text',
+      '＋センス,＋美感,text',
+      'フォトカード回収,卡牌回收,text',
+      'センスの芽生え,美感萌芽,text',
+      '"{pos1}得点時、センス＋4","{pos1}得分时，美感＋4",text',
+      'マイペース,我行我素,text',
+      '基本,基础,text',
+      '基本デザイン,基础样式,text',
+      '初期設定,初始设置,text',
+      '初期設定の背景,初始设置背景,text',
+      '２８３デザイン（青）,283样式（蓝）,text',
+      '最初から所持,初始持有,text',
+      '[条件:$handを累計$num回確定]$hand　テクニック$num,[条件:累计确定$2次$1]$3　技术$4,exp',
+      '[条件:$handを累計$num回確定]$hand　センス$num,[条件:累计确定$2次$1]$3　美感$4,exp',
+      '$hand　センス$num,$1　美感$2,exp',
+      '$handT$roman,$1T$2,exp',
+      '$handS$roman,$1S$2,exp',
+      '＋センス$roman,＋美感$1,exp',
+      'チャージ：$handを$num回確定する,充能：确定$2次$1,exp',
+      '確定時、センス$num,确定时，美感$1,exp',
+      'テクニック$num,技术$1,exp',
+      'ユニット$num,组合$1,exp',
+      'グループ$num,小组$1,exp',
+      '２８３ステージ~$num年$num月~,283舞台～$1年$2月～,exp',
+    ].join('\n') + '\n',
+    'data/etc/joint-fes.csv': [
+      'text,trans,type',
+      '衣装解放数,服装解锁数,text',
+      '特殊行動なし。,无特殊行动。,text',
+      'くもり,多云,text',
+      'キュート,可爱,text',
+      'スローペース,慢节奏,text',
+      'ボーカルスタジオ【マッチライブ専用】,声乐录音室【Match Live专用】,text',
+      'エリア$num,区域$1,exp',
+      'ステージ$num,舞台$1,exp',
+      '初めてエリア$numをクリアした,首次通关区域$1,exp',
+      '全アイドルのVocal基礎能力を$num【マッチライブ】,全体偶像的Vocal基础能力$1【Match Live】,exp',
+    ].join('\n') + '\n',
     'data/etc/image.csv': 'name,url,version\nimages/ui/album/parts.json_image,album_parts.png,19\n',
   };
 
@@ -301,6 +389,123 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     expect(editor.getUntranslatedVoiceCount()).toBe(1);
   });
 
+  it('installs font hook with preload links, 400/700 @font-face rules, and triggers font-ready text redraw', async () => {
+    const repo = createMockRepo();
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+
+    const appended: Array<Record<string, unknown>> = [];
+    const byId = new Map<string, Record<string, unknown>>();
+    const loadedQueries: string[] = [];
+    const listeners = new Map<string, Array<() => void>>();
+
+    const fakeGameStyle = {
+      id: '',
+      textContent: '@font-face { font-family: "UDKakugoSmallPr6-B"; src: url("/assets/fonts/primula-UDKakugo_SmallPr6-B-1.woff2"); }',
+      removed: false,
+      remove() {
+        this.removed = true;
+      },
+    };
+    const fakeDoc = {
+      head: {
+        appendChild: (el: Record<string, unknown>) => {
+          appended.push(el);
+          if (typeof el.id === 'string' && el.id) byId.set(el.id, el);
+          return el;
+        },
+        querySelectorAll: (sel: string) => (sel === 'style' ? [fakeGameStyle] : []),
+      },
+      getElementById: (id: string) => byId.get(id) ?? null,
+      createElement: (tag: string) => {
+        const el: Record<string, unknown> = {
+          tagName: tag.toUpperCase(),
+          remove: () => {
+            if (typeof el.id === 'string') byId.delete(el.id);
+          },
+        };
+        return el;
+      },
+      fonts: {
+        load: (query: string) => {
+          loadedQueries.push(query);
+          return Promise.resolve([]);
+        },
+      },
+    };
+    const fakeWin = {
+      devicePixelRatio: 1.5,
+      addEventListener: (ev: string, fn: () => void) => {
+        const list = listeners.get(ev) ?? [];
+        list.push(fn);
+        listeners.set(ev, list);
+      },
+      dispatchEvent: (ev: { type: string }) => {
+        for (const fn of listeners.get(ev.type) ?? []) fn();
+        return true;
+      },
+    };
+
+    const origDoc = (globalThis as Record<string, unknown>).document;
+    const origWin = (globalThis as Record<string, unknown>).window;
+    const origCustomEvent = (globalThis as Record<string, unknown>).CustomEvent;
+    (globalThis as Record<string, unknown>).document = fakeDoc;
+    (globalThis as Record<string, unknown>).window = fakeWin;
+    (globalThis as Record<string, unknown>).CustomEvent = class {
+      constructor(public type: string) {}
+    };
+
+    try {
+      let updateCalls = 0;
+      class FakeText {
+        _text = '昇格ライン';
+        dirty = false;
+        updateText() {
+          updateCalls += 1;
+        }
+      }
+
+      await installTextHook({
+        modules: makeModules({ AOBA: { Text: FakeText } }),
+        repo,
+        diag,
+        editor,
+      });
+
+      const label = new FakeText();
+      label.updateText();
+      expect(updateCalls).toBe(1);
+
+      const fontRes = await installFontHook({
+        modules: makeModules(),
+        repo,
+        diag,
+        editor,
+      });
+      expect(fontRes.status).toBe('ok');
+      expect(fontRes.detail).toBe('heiti+yuanti');
+
+      // Wait microtasks for Promise.allSettled(document.fonts.load)
+      await new Promise((r) => setTimeout(r, 10));
+
+      const styleEl = byId.get('sczh-font-style');
+      expect(fakeGameStyle.removed).toBe(true);
+      expect(String(styleEl?.textContent)).toContain('font-family: "UDKakugoSmallPr6-B"');
+      expect(String(styleEl?.textContent)).toContain('font-weight: 400');
+      expect(String(styleEl?.textContent)).toContain('font-weight: 700');
+      expect(String(styleEl?.textContent)).toContain('data/font/heiti.woff2?v=h_fnt1');
+      expect(String(styleEl?.textContent)).toContain('data/font/yuanti.woff2?v=h_fnt2');
+      expect(byId.get('sczh-font-preload-heiti')?.rel).toBe('preload');
+      expect(byId.get('sczh-font-preload-yuanti')?.rel).toBe('preload');
+      expect(loadedQueries.length).toBe(4);
+      expect(updateCalls).toBe(2); // Re-rasterized automatically once fonts loaded
+    } finally {
+      (globalThis as Record<string, unknown>).document = origDoc;
+      (globalThis as Record<string, unknown>).window = origWin;
+      (globalThis as Record<string, unknown>).CustomEvent = origCustomEvent;
+    }
+  });
+
   it('installs resource hook and rewrites matched UI image & picture URLs', async () => {
     const repo = createMockRepo();
     const diag = new DiagnosticsStore();
@@ -494,5 +699,266 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     expect(myPageBody.userHomeDeck.userHomeDeckMembers[0].mypageComments[0].comment).toBe('你好\n世界');
     expect(myPageBody.userHomeDeck.userHomeDeckMembers[0].mypageComments[0].speakerName).toBe('灯织');
     expect(editor.getUntranslatedVoiceCount()).toBe(1);
+  });
+
+  it('translates 283 Stage (poker/*), nested idol/support/grad skills, searchPopupContents, and jointFes APIs', async () => {
+    const repo = createMockRepo();
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+    const origPush = Array.prototype.push;
+    const fakeProto = { push: origPush };
+    installApiHook({ modules: makeModules(), repo, diag, editor }, { targetArrayProto: fakeProto });
+
+    const queue: any[] = [];
+    const dispatchViaQueue = async (method: string, reqPath: string, body: any) => {
+      let out: any = null;
+      const item = {
+        method,
+        path: reqPath,
+        options: {},
+        resolve: (resp: any) => {
+          out = resp.body;
+        },
+      };
+      if (queue.length === 0) fakeProto.push.call(queue, item);
+      else queue.push(item);
+      await queue[queue.length - 1].resolve({ body });
+      return out;
+    };
+
+    // 1. 283 Stage poker routes (hands, jokers, achievements, filters, fesDecks, produceDecks, top, PATCH)
+    const hands = await dispatchViaQueue('GET', 'poker/pokerHands', {
+      pokerHands: [{ name: 'ワンペア' }, { name: 'フラッシュ' }],
+    });
+    expect(hands.pokerHands.map((h: any) => h.name)).toEqual(['一对', '同花']);
+
+    const jokers = await dispatchViaQueue('GET', 'poker/jokerCards', {
+      pokerJokerCards: [{ name: 'センスの芽生え', description: '{pos1}得点時、センス＋4' }],
+    });
+    expect(jokers.pokerJokerCards[0]).toEqual({
+      name: '美感萌芽',
+      description: '{pos1}得分时，美感＋4',
+    });
+
+    const achievements = await dispatchViaQueue('GET', 'poker/achievements', [
+      { conditionType: 'open_count', isAchieved: false, name: 'マイペース', description: 'テクニック＋20' },
+    ]);
+    expect(achievements[0].name).toBe('我行我素');
+    expect(achievements[0].description).toBe('技术＋20');
+
+    const produceFilters = await dispatchViaQueue('GET', 'poker/produceDeckFilters', {
+      pokerProduceDeckIdolFilterHands: [{ name: 'ワンペア' }],
+      pokerProduceDeckSupportIdolFilterSkills: [{ name: '＋センス' }, { name: 'フォトカード回収' }],
+    });
+    expect(produceFilters.pokerProduceDeckIdolFilterHands[0].name).toBe('一对');
+    expect(produceFilters.pokerProduceDeckSupportIdolFilterSkills.map((s: any) => s.name)).toEqual([
+      '＋美感',
+      '卡牌回收',
+    ]);
+
+    const fesDecks = await dispatchViaQueue('GET', 'poker/fesDecks', {
+      pokerCardEnhancements: [
+        { name: 'テクニック＋20', description: 'テクニック＋20', pokerCardEnhancementSkills: [{ description: 'テクニック+20' }] },
+      ],
+      userPokerFesDeckGroups: [{ name: 'グループ1' }],
+      userPokerFesDecks: [
+        {
+          name: 'ユニット1',
+          mostAchievedHandName: 'フラッシュ',
+          userPokerCardFront: { pokerCardFront: { name: '基本', description: '基本デザイン' } },
+          userPokerCardDesign: { pokerCardDesign: { name: '２８３デザイン（青）', description: '最初から所持' } },
+          userPokerBlindBackground: { pokerBlindBackground: { name: '初期設定', description: '初期設定の背景' } },
+        },
+      ],
+      userSupportIdols: [
+        {
+          pokerSupportIdol: {
+            name: '＋センスⅢ',
+            description: 'チャージ：フラッシュを7回確定する\n確定時、センス＋9',
+            pokerSupportIdolPassiveSkills: [{ description: 'テクニック＋3' }],
+          },
+        },
+      ],
+    });
+    expect(fesDecks.pokerCardEnhancements[0].name).toBe('技术＋20');
+    expect(fesDecks.pokerCardEnhancements[0].pokerCardEnhancementSkills[0].description).toBe('技术+20');
+    expect(fesDecks.userPokerFesDeckGroups[0].name).toBe('小组1');
+    expect(fesDecks.userPokerFesDecks[0].name).toBe('组合1');
+    expect(fesDecks.userPokerFesDecks[0].mostAchievedHandName).toBe('同花');
+    expect(fesDecks.userPokerFesDecks[0].userPokerCardDesign.pokerCardDesign.name).toBe('283样式（蓝）');
+    expect(fesDecks.userSupportIdols[0].pokerSupportIdol.name).toBe('＋美感Ⅲ');
+    expect(fesDecks.userSupportIdols[0].pokerSupportIdol.description).toBe(
+      '充能：确定7次同花\n确定时，美感＋9',
+    );
+    expect(fesDecks.userSupportIdols[0].pokerSupportIdol.pokerSupportIdolPassiveSkills[0].description).toBe(
+      '技术＋3',
+    );
+
+    const produceDecks = await dispatchViaQueue('GET', 'poker/produceDecks?deckNumbers=0', {
+      produceDecks: [{ name: 'ユニット1' }],
+    });
+    expect(produceDecks.produceDecks[0].name).toBe('组合1');
+
+    const patchedDeck = await dispatchViaQueue('PATCH', 'poker/produceDecks/0', {
+      userPokerProduceDeck: { name: 'ユニット2' },
+    });
+    expect(patchedDeck.userPokerProduceDeck.name).toBe('组合2');
+
+    const pokerTop = await dispatchViaQueue('GET', 'poker/top', {
+      pokerProduces: [{ gameEvent: { name: '２８３ステージ~2026年12月~' } }],
+      userRecoveryItems: [{ recoveryItem: { name: 'キーホルダー' } }],
+    });
+    expect(pokerTop.pokerProduces[0].gameEvent.name).toBe('283舞台～2026年12月～');
+    expect(pokerTop.userRecoveryItems[0].recoveryItem.name).toBe('钥匙链');
+
+    // 2. GET userIdols (root array + pokerIdolSkills)
+    const userIdols = await dispatchViaQueue('GET', 'userIdols', [
+      {
+        pokerIdol: {
+          description: '[条件:ワンペアを累計8回確定]ワンペア　テクニック+21',
+          pokerIdolSkills: [{ name: 'ワンペアTⅠ', description: '[条件:ワンペアを累計4回確定]ワンペア　テクニック+14' }],
+        },
+      },
+    ]);
+    expect(userIdols[0].pokerIdol.description).toBe('[条件:累计确定8次一对]一对　技术+21');
+    expect(userIdols[0].pokerIdol.pokerIdolSkills[0].name).toBe('一对TⅠ');
+
+    // 2b. GET userIdols/{num} & v2/userIdols (Produce Idol detail -> 舞台技能)
+    const idolDetail = await dispatchViaQueue('GET', 'userIdols/123456789', {
+      pokerIdol: {
+        pokerIdolSkills: [
+          { name: 'スリーカードSⅠ', description: 'スリーカード　センス+1.9' },
+          { name: 'スリーカードSⅠ', description: '[条件:スリーカードを累計4回確定]スリーカード　センス+3.8' },
+        ],
+      },
+    });
+    expect(idolDetail.pokerIdol.pokerIdolSkills[0].name).toBe('三条SⅠ');
+    expect(idolDetail.pokerIdol.pokerIdolSkills[0].description).toBe('三条　美感+1.9');
+    expect(idolDetail.pokerIdol.pokerIdolSkills[1].description).toBe('[条件:累计确定4次三条]三条　美感+3.8');
+
+    const v2Idols = await dispatchViaQueue('GET', 'v2/userIdols?limit=50', {
+      totalCount: 1,
+      userIdols: [
+        {
+          pokerIdol: {
+            pokerIdolSkills: [{ name: 'スリーカードSⅠ', description: 'スリーカード　センス+1.9' }],
+          },
+        },
+      ],
+    });
+    expect(v2Idols.userIdols[0].pokerIdol.pokerIdolSkills[0].name).toBe('三条SⅠ');
+    expect(v2Idols.userIdols[0].pokerIdol.pokerIdolSkills[0].description).toBe('三条　美感+1.9');
+
+    // 3. GET v2/userSupportIdols + GET userSupportIdols/{num} (fightSkill, supportIdolActiveSkill, quickSkills, replaceDescriptions)
+    const sptDetail = await dispatchViaQueue('GET', 'userSupportIdols/178504769', {
+      supportSkills: [
+        {
+          name: 'ボーカルマスタリーVo',
+          description: 'プロデュース開始時に絆+10',
+          replaceDescriptions: [{ description: '一緒にボーカルレッスンをすると集中力＋5' }],
+        },
+      ],
+      supportIdol: {
+        fightSkill: {
+          name: 'PERFECT確率％UP',
+          comment: '発動タームでのライブスキルのPERFECT確率を＋(38,42,46)％',
+          skills: [{ skill: { name: 'PERFECT確率％UP', comment: '発動タームでのライブスキルのPERFECT確率を＋38％' } }],
+        },
+        supportIdolActiveSkill: {
+          activeSkills: [{ comment: 'Vocal20％UP' }],
+        },
+        skillPanels: [
+          { quickSkills: { comment: 'Vocal40％UP[コスト:3]' } },
+        ],
+      },
+    });
+    expect(sptDetail.supportSkills[0].replaceDescriptions[0].description).toBe('一起参加声乐课时集中力＋5');
+    expect(sptDetail.supportIdol.fightSkill.name).toBe('PERFECT概率％UP');
+    expect(sptDetail.supportIdol.fightSkill.comment).toBe('发动时的演出技能的PERFECT概率＋(38,42,46)％');
+    expect(sptDetail.supportIdol.fightSkill.skills[0].skill.comment).toBe('发动时的演出技能的PERFECT概率＋38％');
+    expect(sptDetail.supportIdol.supportIdolActiveSkill.activeSkills[0].comment).toBe('Vo提升20％');
+    expect(sptDetail.supportIdol.skillPanels[0].quickSkills.comment).toBe('Vo提升40％[消耗:3]');
+
+    // 4. GET userProduces/skillPanels (unspaced idol name via auto-expanded idolNameMap, plusSkill, growthSkill, limitedSkills, grad-skill)
+    const panels = await dispatchViaQueue('GET', 'userProduces/skillPanels', {
+      userProduceIdol: {
+        skillPanels: [
+          {
+            concertActiveSkill: {
+              comment: '風野灯織のアピール倍率0.3倍UP/デュエット[編成アイドル]',
+              plusSkill: { name: 'プラスアピール', comment: '風野灯織のアピール倍率0.5倍UP' },
+              growthSkill: { name: 'グローアップアピール', levels: [{ comment: 'Vocal15％UP' }] },
+            },
+            ability: { comment: 'すべてのアピール値を＋2%UP' },
+          },
+        ],
+      },
+      userProduceSupportIdols: [
+        { activeSkill: { comment: 'Vocal10％UP' } },
+      ],
+      userProduceLimitedSkills: [
+        { skill: { comment: 'Vocal30％UP' } },
+      ],
+    });
+    expect(panels.userProduceIdol.skillPanels[0].concertActiveSkill.comment).toBe(
+      '风野灯织的Appeal倍率0.3倍UP/二重奏[编成偶像]',
+    );
+    expect(panels.userProduceIdol.skillPanels[0].concertActiveSkill.plusSkill.name).toBe('Plus Appeal');
+    expect(panels.userProduceIdol.skillPanels[0].concertActiveSkill.growthSkill.name).toBe('Grow Up Appeal');
+    expect(panels.userProduceIdol.skillPanels[0].concertActiveSkill.growthSkill.levels[0].comment).toBe('Vo提升15％');
+    expect(panels.userProduceIdol.skillPanels[0].ability.comment).toBe('所有的Appeal值＋2%UP');
+    expect(panels.userProduceSupportIdols[0].activeSkill.comment).toBe('Vo提升10％');
+    expect(panels.userProduceLimitedSkills[0].skill.comment).toBe('Vo提升30％');
+
+    // 5. GET searchPopupContents (new filter arrays)
+    const popup = await dispatchViaQueue('GET', 'searchPopupContents', {
+      environmentAptitudes: [{ label: '快晴' }],
+      fightSkills: [{ label: 'アピールUP' }],
+      musicStyleAptitudes: [{ label: 'キュート' }],
+      performanceAptitudes: [{ label: 'ハイペース' }],
+      knowHowBookDetails: [{ label: 'ステータス', knowHowBookDetailEffects: [{ label: 'メンタル UP' }] }],
+      produceLessonCards: [{ name: 'ダンスアドバイス', description: 'ダンス用のアドバイス' }],
+    });
+    expect(popup.environmentAptitudes[0].label).toBe('晴朗');
+    expect(popup.fightSkills[0].label).toBe('Appeal UP');
+    expect(popup.musicStyleAptitudes[0].label).toBe('可爱');
+    expect(popup.performanceAptitudes[0].label).toBe('快节奏');
+    expect(popup.knowHowBookDetails[0].label).toBe('属性');
+    expect(popup.knowHowBookDetails[0].knowHowBookDetailEffects[0].label).toBe('Mental UP');
+    expect(popup.produceLessonCards[0]).toEqual({ name: '舞蹈建议', description: '舞蹈用建议' });
+
+    // 6. GET jointFes*, facilities
+    const jf = await dispatchViaQueue('GET', 'jointFes', {
+      achieveBonuses: [{ title: '衣装解放数' }],
+      areas: [{ name: 'エリア1' }],
+      serifs: [{ serif: '頑張ろう！' }],
+    });
+    expect(jf.achieveBonuses[0].title).toBe('服装解锁数');
+    expect(jf.areas[0].name).toBe('区域1');
+    expect(jf.serifs[0].serif).toBe('加油！');
+
+    const stages = await dispatchViaQueue('GET', 'jointFes/areas/8004801/stages', {
+      area: { name: 'エリア1', environmentAptitude: { name: 'くもり' } },
+      stages: [{ name: 'ステージ1', desc: '特殊行動なし。', concertBgm: { musicStyleAptitude: { name: 'キュート' }, performanceAptitude: { name: 'スローペース' } } }],
+    });
+    expect(stages.area.name).toBe('区域1');
+    expect(stages.area.environmentAptitude.name).toBe('多云');
+    expect(stages.stages[0].name).toBe('舞台1');
+    expect(stages.stages[0].desc).toBe('无特殊行动。');
+
+    const fac = await dispatchViaQueue('GET', 'facilities', {
+      userFacilities: [
+        {
+          facility: {
+            name: 'ボーカルスタジオ【マッチライブ専用】',
+            facilityEffects: [{ comment: '全アイドルのVocal基礎能力を＋20【マッチライブ】' }],
+          },
+        },
+      ],
+    });
+    expect(fac.userFacilities[0].facility.name).toBe('声乐录音室【Match Live专用】');
+    expect(fac.userFacilities[0].facility.facilityEffects[0].comment).toBe(
+      '全体偶像的Vocal基础能力＋20【Match Live】',
+    );
   });
 });
