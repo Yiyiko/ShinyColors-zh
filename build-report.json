@@ -1,0 +1,211 @@
+{
+  "version": "0.3.19",
+  "generatedAt": "2026-12-11T21:00:13.882Z",
+  "upstreamCommit": "9c6318b5d26a34072dd905d7e4e7f79907c48bfa",
+  "stats": {
+    "stories": 10954,
+    "upstreamStories": 5607,
+    "localStories": 0,
+    "aiStories": 5347,
+    "patchedStories": 303,
+    "patchedStoryRows": 871,
+    "supersededAiCount": 32,
+    "skippedNoInfoCount": 0,
+    "pictures": 87,
+    "indexedFiles": 345
+  },
+  "supersededAi": [
+    {
+      "infoPath": "produce_events/200202301.json",
+      "aiFile": "data/ai/story/produce_events/200202301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/01_私がMCアシスタント……ですか？_200202301.csv"
+    },
+    {
+      "infoPath": "produce_events/200202302.json",
+      "aiFile": "data/ai/story/produce_events/200202302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/02_このたびは風野へ指名での依頼をくださいまして 本当にありがとうございます_200202302.csv"
+    },
+    {
+      "infoPath": "produce_events/200202303.json",
+      "aiFile": "data/ai/story/produce_events/200202303.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/03_（……？ いい匂いがするぞ。キッチンか？）_200202303.csv"
+    },
+    {
+      "infoPath": "produce_events/200202304.json",
+      "aiFile": "data/ai/story/produce_events/200202304.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/04_今日から収録ですね。１日２回、２日間にわたりますが よろしくお願いします_200202304.csv"
+    },
+    {
+      "infoPath": "produce_events/200202311.json",
+      "aiFile": "data/ai/story/produce_events/200202311.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/11_撮影、思ったより時間が押さなくてよかったよ 灯織、本当にお疲れ様_200202311.csv"
+    },
+    {
+      "infoPath": "produce_events/200202312.json",
+      "aiFile": "data/ai/story/produce_events/200202312.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/12_あれ、灯織…… どうしてここに？_200202312.csv"
+    },
+    {
+      "infoPath": "produce_events/200302201.json",
+      "aiFile": "data/ai/story/produce_events/200302201.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/01_【激励エーリアル】八宮めぐる_200302201.csv"
+    },
+    {
+      "infoPath": "produce_events/200302202.json",
+      "aiFile": "data/ai/story/produce_events/200302202.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/02_【激励エーリアル】八宮めぐる_200302202.csv"
+    },
+    {
+      "infoPath": "produce_events/200302203.json",
+      "aiFile": "data/ai/story/produce_events/200302203.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/03_【激励エーリアル】八宮めぐる_200302203.csv"
+    },
+    {
+      "infoPath": "produce_events/200302204.json",
+      "aiFile": "data/ai/story/produce_events/200302204.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/04_【激励エーリアル】八宮めぐる_200302204.csv"
+    },
+    {
+      "infoPath": "produce_events/200302211.json",
+      "aiFile": "data/ai/story/produce_events/200302211.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/11_【激励エーリアル】八宮めぐる_200302211.csv"
+    },
+    {
+      "infoPath": "produce_events/300302801.json",
+      "aiFile": "data/ai/story/produce_events/300302801.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【ふたりのりビークル】八宮めぐる/01_──ということですので、よろしければ_300302801.csv"
+    },
+    {
+      "infoPath": "produce_events/300303001.json",
+      "aiFile": "data/ai/story/produce_events/300303001.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【支え合えばどこまでも】八宮めぐる/01_シューズのコーナー…… あ、新作増えてる！_300303001.csv"
+    },
+    {
+      "infoPath": "produce_events/300303002.json",
+      "aiFile": "data/ai/story/produce_events/300303002.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【支え合えばどこまでも】八宮めぐる/02_いいお天気……_300303002.csv"
+    },
+    {
+      "infoPath": "produce_events/302801301.json",
+      "aiFile": "data/ai/story/produce_events/302801301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/01_んん？ 怪しい……_302801301.csv"
+    },
+    {
+      "infoPath": "produce_events/302801302.json",
+      "aiFile": "data/ai/story/produce_events/302801302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/02_はるき、翼くん、移動しよう！ ショーワールドのほうで猫の目撃情報が増えてきた！_302801302.csv"
+    },
+    {
+      "infoPath": "produce_events/200202301.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/01_私がMCアシスタント……ですか？_200202301.csv"
+    },
+    {
+      "infoPath": "produce_events/200202302.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/02_このたびは風野へ指名での依頼をくださいまして 本当にありがとうございます_200202302.csv"
+    },
+    {
+      "infoPath": "produce_events/200202303.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202303.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/03_（……？ いい匂いがするぞ。キッチンか？）_200202303.csv"
+    },
+    {
+      "infoPath": "produce_events/200202304.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202304.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/04_今日から収録ですね。１日２回、２日間にわたりますが よろしくお願いします_200202304.csv"
+    },
+    {
+      "infoPath": "produce_events/200202311.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202311.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/11_撮影、思ったより時間が押さなくてよかったよ 灯織、本当にお疲れ様_200202311.csv"
+    },
+    {
+      "infoPath": "produce_events/200202312.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202312.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/12_あれ、灯織…… どうしてここに？_200202312.csv"
+    },
+    {
+      "infoPath": "produce_events/200302201.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302201.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/01_【激励エーリアル】八宮めぐる_200302201.csv"
+    },
+    {
+      "infoPath": "produce_events/200302202.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302202.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/02_【激励エーリアル】八宮めぐる_200302202.csv"
+    },
+    {
+      "infoPath": "produce_events/200302203.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302203.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/03_【激励エーリアル】八宮めぐる_200302203.csv"
+    },
+    {
+      "infoPath": "produce_events/200302204.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302204.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/04_【激励エーリアル】八宮めぐる_200302204.csv"
+    },
+    {
+      "infoPath": "produce_events/200302211.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302211.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/11_【激励エーリアル】八宮めぐる_200302211.csv"
+    },
+    {
+      "infoPath": "produce_events/300302801.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300302801.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【ふたりのりビークル】八宮めぐる/01_──ということですので、よろしければ_300302801.csv"
+    },
+    {
+      "infoPath": "produce_events/300303001.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303001.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【支え合えばどこまでも】八宮めぐる/01_シューズのコーナー…… あ、新作増えてる！_300303001.csv"
+    },
+    {
+      "infoPath": "produce_events/300303002.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303002.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【支え合えばどこまでも】八宮めぐる/02_いいお天気……_300303002.csv"
+    },
+    {
+      "infoPath": "produce_events/302801301.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/302801301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/01_んん？ 怪しい……_302801301.csv"
+    },
+    {
+      "infoPath": "produce_events/302801302.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/302801302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/02_はるき、翼くん、移動しよう！ ショーワールドのほうで猫の目撃情報が増えてきた！_302801302.csv"
+    }
+  ]
+}
