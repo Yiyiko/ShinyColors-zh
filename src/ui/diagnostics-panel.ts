@@ -1,6 +1,10 @@
 import type { EzgCaptureResult, RequireCaptureResult } from '../boot';
 import { readCustomSource, writeCustomSource } from '../data/repository';
-import { type StoryEditorStore, triggerTextDownload } from '../dev/story-editor';
+import {
+  type StoryEditorStore,
+  type StoryRadarScanResult,
+  triggerTextDownload,
+} from '../dev';
 import type { LocateResult, ModuleName } from '../locator';
 import { APP_NAME, APP_VERSION } from '../meta';
 import { showToast } from './toast';
@@ -61,6 +65,13 @@ export interface DiagnosticsPanelActions {
   isFloatingEntryVisible?: () => boolean;
   onToggleStoryHints?: () => boolean;
   isStoryHintsEnabled?: () => boolean;
+  onToggleStoryRadar?: () => boolean;
+  isStoryRadarEnabled?: () => boolean;
+  getStoryRadarResult?: () => StoryRadarScanResult | null;
+  onScanStoryRadar?: () => Promise<StoryRadarScanResult | null>;
+  onUpdateStoryRadarBaseline?: () => StoryRadarScanResult | null;
+  exportStoryRadarJson?: () => string | null;
+  formatStoryRadarSummary?: () => string | null;
   getBilingualModeLabel?: () => string;
   getMtSummaryLabel?: () => string;
   getUntranslatedVoicesCsv?: () => { count: number; csv: string | null };
@@ -353,6 +364,11 @@ export class DiagnosticsPanel {
     const bgmOn = this.actions?.isBgmBackgroundEnabled?.() ?? false;
     const fabVisible = this.actions?.isFloatingEntryVisible?.() ?? false;
     const storyHintsOn = this.actions?.isStoryHintsEnabled?.() ?? false;
+    const storyRadarOn = this.actions?.isStoryRadarEnabled?.() ?? false;
+    const radarRes = this.actions?.getStoryRadarResult?.() ?? null;
+    const radarStatusLine = radarRes
+      ? `游戏共 ${radarRes.totalGameStories} 话 · 本次新增 ${radarRes.newSinceBaseline.length} 话 · 汉化未覆盖 ${radarRes.uncoveredStories.length} 话`
+      : '未扫描（仅只读内存清单，不调游戏接口）';
     const biLabel = this.actions?.getBilingualModeLabel?.() ?? '设置';
     const mtLabel = this.actions?.getMtSummaryLabel?.() ?? '设置';
     const prevToolsOpen = this.shadow.getElementById('details-tools')?.hasAttribute('open') ?? false;
@@ -505,7 +521,15 @@ export class DiagnosticsPanel {
             <span class="q-name">进剧情底部提示弹窗<span class="tool-sub">（预览 / 机翻 / 未翻）</span></span>
             <span class="q-val ${storyHintsOn ? '' : 'off'}">${storyHintsOn ? '已开启' : '已关闭'}</span>
           </button>
+          <button type="button" class="q-tile tool-toggle ${storyRadarOn ? 'active' : ''}" id="btn-story-radar">
+            <span class="q-name">新剧情雷达<span class="tool-sub">（只读清单，默认关闭）</span></span>
+            <span class="q-val ${storyRadarOn ? '' : 'off'}">${storyRadarOn ? '已开启' : '已关闭'}</span>
+          </button>
+          <div class="muted" style="margin:-2px 0 8px;padding:0 2px">${radarStatusLine}</div>
           <div class="tool-grid">
+            <button type="button" class="tool-btn" id="btn-radar-scan">立即扫描游戏新剧情</button>
+            <button type="button" class="tool-btn" id="btn-radar-export">导出雷达清单 JSON</button>
+            <button type="button" class="tool-btn" id="btn-radar-baseline">更新雷达基线</button>
             <button type="button" class="tool-btn" id="btn-export-story">导出当前剧情原文 CSV</button>
             <button type="button" class="tool-btn" id="btn-import-preview">导入本地剧情 CSV 预览</button>
             <button type="button" class="tool-btn" id="btn-export-untrans">导出未翻剧情清单</button>
@@ -562,6 +586,56 @@ export class DiagnosticsPanel {
       if (typeof next === 'boolean') {
         showToast(`进剧情底部提示弹窗已${next ? '开启' : '关闭'}`, { variant: 'info' });
       }
+      this.render();
+    });
+    this.shadow.getElementById('btn-story-radar')?.addEventListener('click', () => {
+      const next = this.actions?.onToggleStoryRadar?.();
+      if (typeof next === 'boolean') {
+        showToast(
+          next ? '新剧情雷达已开启（启动后自动只读扫描）' : '新剧情雷达已关闭',
+          { variant: 'info' },
+        );
+      }
+      this.render();
+    });
+    this.shadow.getElementById('btn-radar-scan')?.addEventListener('click', async () => {
+      const res = await this.actions?.onScanStoryRadar?.();
+      if (!res) {
+        showToast('游戏资源清单尚未就绪，请进入游戏主页后再扫描', { variant: 'warn' });
+        return;
+      }
+      const summary = this.actions?.formatStoryRadarSummary?.();
+      if (summary && res.newSinceBaseline.length > 0) {
+        void navigator.clipboard?.writeText(summary);
+      }
+      showToast(
+        res.hasBaseline
+          ? `雷达扫描完成：新增 ${res.newSinceBaseline.length} 话，汉化未覆盖 ${res.uncoveredStories.length} 话`
+          : `首次扫描已建基线（共 ${res.totalGameStories} 话，汉化未覆盖 ${res.uncoveredStories.length} 话）`,
+        { variant: 'info' },
+      );
+      this.render();
+    });
+    this.shadow.getElementById('btn-radar-export')?.addEventListener('click', () => {
+      const json = this.actions?.exportStoryRadarJson?.();
+      if (!json) {
+        showToast('请先点击「立即扫描游戏新剧情」后再导出', { variant: 'warn' });
+        return;
+      }
+      triggerTextDownload(
+        `sczh-story-radar-${Date.now()}.json`,
+        json,
+        'application/json;charset=utf-8',
+      );
+      showToast('已导出新剧情雷达清单 JSON', { variant: 'info' });
+    });
+    this.shadow.getElementById('btn-radar-baseline')?.addEventListener('click', () => {
+      const updated = this.actions?.onUpdateStoryRadarBaseline?.();
+      if (!updated) {
+        showToast('请先扫描一次后再更新基线', { variant: 'warn' });
+        return;
+      }
+      showToast(`已将当前 ${updated.totalGameStories} 话设为最新雷达基线`, { variant: 'info' });
       this.render();
     });
     this.shadow.getElementById('btn-toggle-enabled')?.addEventListener('click', () => {

@@ -1,7 +1,17 @@
 import { installEzgCapture, installRequireCapture } from './boot';
 import { BilingualStore } from './core';
 import { DataRepository } from './data';
-import { StoryEditorStore } from './dev';
+import {
+  StoryEditorStore,
+  exportRadarReportJson,
+  formatRadarSummaryText,
+  readStoryRadarBaseline,
+  readStoryRadarFlag,
+  scanRadarDiff,
+  toggleStoryRadarFlag,
+  writeStoryRadarBaseline,
+  type StoryRadarScanResult,
+} from './dev';
 import {
   BackgroundBgmController,
   installApiHook,
@@ -71,6 +81,48 @@ async function bootstrap(): Promise<void> {
   let mtPanel!: TranslateSettingsPanel;
   let floatingEntry!: FloatingEntry;
 
+  // Lazy Story Radar state (zero boot overhead while disabled)
+  let capturedRequireFn: ((id: number | string) => unknown) | null = null;
+  let capturedAppBundle: string | null = null;
+  let capturedExtraHints: Record<string, readonly number[]> | undefined;
+  let cachedAssetMap: { getUrls?: () => unknown[] } | null = null;
+  let lastRadarResult: StoryRadarScanResult | null = null;
+
+  const runStoryRadarScan = async (): Promise<StoryRadarScanResult | null> => {
+    if (!capturedRequireFn) return null;
+    if (!cachedAssetMap) {
+      const located = locateAllModules(capturedRequireFn as never, {
+        appBundle: capturedAppBundle,
+        extraHints: capturedExtraHints,
+        names: ['ASSET_MAP'],
+      });
+      const val = located.ASSET_MAP?.value as { getUrls?: () => unknown[] } | null;
+      if (val && typeof val.getUrls === 'function') {
+        cachedAssetMap = val;
+      }
+    }
+    if (!cachedAssetMap || typeof cachedAssetMap.getUrls !== 'function') {
+      return null;
+    }
+    const urls = cachedAssetMap.getUrls();
+    if (!Array.isArray(urls) || urls.length === 0) return null;
+
+    const storyIndex = await repo.getStoryIndex();
+    const storyIndexKeys = new Set<string>(storyIndex.keys());
+    const baseline = readStoryRadarBaseline();
+    const result = scanRadarDiff({
+      urls,
+      storyIndexKeys,
+      baseline,
+    });
+    // Establish initial baseline automatically on first scan so next game update flags exact new cards
+    if (!baseline && result.allPaths.length > 0) {
+      writeStoryRadarBaseline(result.allPaths, result.scannedAt);
+    }
+    lastRadarResult = result;
+    return result;
+  };
+
   const closeOtherPanels = (except: 'diag' | 'bilingual' | 'mt') => {
     floatingEntry?.closeMenu();
     if (except !== 'diag') panel?.hide();
@@ -106,6 +158,25 @@ async function bootstrap(): Promise<void> {
     isFloatingEntryVisible: () => floatingEntry.isVisible(),
     onToggleStoryHints: () => toggleStoryHintsFlag(),
     isStoryHintsEnabled: () => readStoryHintsFlag(),
+    onToggleStoryRadar: () => toggleStoryRadarFlag(),
+    isStoryRadarEnabled: () => readStoryRadarFlag(),
+    getStoryRadarResult: () => lastRadarResult,
+    onScanStoryRadar: () => runStoryRadarScan(),
+    onUpdateStoryRadarBaseline: () => {
+      if (!lastRadarResult || lastRadarResult.allPaths.length === 0) return null;
+      const saved = writeStoryRadarBaseline(lastRadarResult.allPaths);
+      lastRadarResult = {
+        ...lastRadarResult,
+        hasBaseline: true,
+        baselineSavedAt: saved.savedAt,
+        newSinceBaseline: [],
+        newByCategory: {},
+      };
+      return lastRadarResult;
+    },
+    exportStoryRadarJson: () => (lastRadarResult ? exportRadarReportJson(lastRadarResult) : null),
+    formatStoryRadarSummary: () =>
+      lastRadarResult ? formatRadarSummaryText(lastRadarResult) : null,
     getBilingualModeLabel: () => formatBilingualModeLabel(bilingual.getMode()),
     getMtSummaryLabel: () => formatMtSummaryLabel(translator.getConfig()),
     getUntranslatedVoicesCsv: () => ({
@@ -192,6 +263,9 @@ async function bootstrap(): Promise<void> {
   const capturedEzg = ezgHandle.getCurrent();
   ezgHandle.cleanup();
   diag.setRequireBoot(reqRes);
+  capturedRequireFn = reqRes.require;
+  capturedAppBundle = reqRes.appBundle;
+  capturedExtraHints = loadedManifest?.manifest.moduleHints;
 
   const modules = locateAllModules(reqRes.require, {
     appBundle: reqRes.appBundle,
@@ -227,6 +301,25 @@ async function bootstrap(): Promise<void> {
   ]);
 
   console.info(`[${APP_NAME}] Ready:`, diag.getSnapshot().hooks);
+
+  // Optional New Story Radar (default OFF; runs asynchronously after game boot only when opted-in)
+  if (readStoryRadarFlag() && reqRes.require) {
+    setTimeout(() => {
+      void runStoryRadarScan()
+        .then((res) => {
+          if (!res) return;
+          panel.refresh();
+          if (res.newSinceBaseline.length > 0) {
+            console.info(
+              `[${APP_NAME}] Story Radar detected ${res.newSinceBaseline.length} new story(ies) since last baseline.`,
+            );
+          }
+        })
+        .catch(() => {
+          // Radar is strictly non-critical; never disturb gameplay
+        });
+    }, 2500);
+  }
 }
 
 void bootstrap();
