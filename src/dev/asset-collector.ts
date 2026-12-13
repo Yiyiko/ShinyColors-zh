@@ -134,7 +134,33 @@ function extractHeader(rawHeaders: string, name: string): string {
   return '';
 }
 
+let cachedAssetUrlTransformer: ((plainUrl: string) => string) | null = null;
+
+function extractExportedFunction(value: unknown): ((plainUrl: string) => string) | null {
+  const queue: unknown[] = [value];
+  const seen = new Set<unknown>();
+  while (queue.length > 0 && seen.size < 12) {
+    const candidate = queue.shift();
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    if (typeof candidate === 'function') {
+      return candidate as (plainUrl: string) => string;
+    }
+    if (typeof candidate !== 'object') continue;
+    const rec = candidate as Record<string, unknown>;
+    for (const key of ['A', 'default']) {
+      try {
+        if (rec[key]) queue.push(rec[key]);
+      } catch {
+        // Ignore getter errors
+      }
+    }
+  }
+  return null;
+}
+
 function findAssetUrlTransformer(requireFn: WebpackRequire | null): ((plainUrl: string) => string) | null {
+  if (cachedAssetUrlTransformer) return cachedAssetUrlTransformer;
   if (!requireFn?.m) return null;
   for (const id of Object.keys(requireFn.m)) {
     const factory = requireFn.m[id];
@@ -145,25 +171,14 @@ function findAssetUrlTransformer(requireFn: WebpackRequire | null): ((plainUrl: 
     } catch {
       continue;
     }
-    if (!src.includes('ENABLE_CRYPTO') && !src.includes('encryptPath')) continue;
+    if (!src.includes('invalid path') || !src.includes('encryptPath') || !src.includes('ENABLE_CRYPTO')) {
+      continue;
+    }
     try {
-      const mod = requireFn(id) as Record<string, unknown> | null;
-      if (!mod || typeof mod !== 'object') continue;
-      for (const val of Object.values(mod)) {
-        if (typeof val === 'function') {
-          const fnSrc = Function.prototype.toString.call(val);
-          if (fnSrc.includes('ENABLE_CRYPTO') || fnSrc.includes('encryptPath')) {
-            return val as (plainUrl: string) => string;
-          }
-        }
-        if (val && typeof val === 'object') {
-          const rec = val as Record<string, unknown>;
-          for (const key of ['encryptPath', 'resolveUrl', 'default']) {
-            if (typeof rec[key] === 'function') {
-              return rec[key] as (plainUrl: string) => string;
-            }
-          }
-        }
+      const resolver = extractExportedFunction(requireFn(id));
+      if (resolver) {
+        cachedAssetUrlTransformer = resolver;
+        return resolver;
       }
     } catch {
       // Skip module that cannot be required safely
@@ -189,7 +204,13 @@ function buildOfficialAssetUrl(
   const transformer = findAssetUrlTransformer(requireFn);
   let resolved = plainUrl;
   if (transformer) {
-    resolved = String(transformer(plainUrl));
+    try {
+      const out = transformer(plainUrl);
+      if (typeof out !== 'string' || !out) return null;
+      resolved = out;
+    } catch {
+      return null;
+    }
   } else if (win.primEnv?.ENABLE_CRYPTO) {
     return null;
   }
