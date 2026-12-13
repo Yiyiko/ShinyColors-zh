@@ -641,10 +641,50 @@ async function upsertWhisperTitlesToGateway(
   }
 }
 
+async function fetchExistingWhisperCardState(
+  gatewayUrl: string,
+  supportIdolId: string,
+  signal?: AbortSignal,
+): Promise<{ filenames: Set<string>; untitledCount: number }> {
+  const filenames = new Set<string>();
+  let untitledCount = 0;
+  try {
+    const res = await gmRequest({
+      method: 'GET',
+      url: `${gatewayUrl}/api/whisper/${encodeURIComponent(supportIdolId)}?_=${Date.now()}`,
+      headers: { 'Cache-Control': 'no-cache' },
+      timeout: 8_000,
+      signal,
+    });
+    if (res.status === 200 && res.responseText) {
+      const parsed = JSON.parse(res.responseText) as {
+        tracks?: Array<{ filename?: string; title?: string }>;
+      };
+      for (const t of parsed.tracks ?? []) {
+        if (!t?.filename) continue;
+        filenames.add(t.filename.toLowerCase());
+        const stem = t.filename.replace(/\.[^.]+$/, '');
+        if (!t.title || t.title.trim() === stem) {
+          untitledCount += 1;
+        }
+      }
+    }
+  } catch {
+    // Fall back to empty set
+  }
+  return { filenames, untitledCount };
+}
+
+function isGachaPreviewClip(supportIdolId: string, filename: string): boolean {
+  const stem = filename.replace(/\.[^.]+$/, '').toLowerCase();
+  return stem === `${supportIdolId}00`.toLowerCase();
+}
+
 /**
  * Pulls S-card whisper audio files (`sounds/voice/whisper/<supportIdolId>/*.m4a`) directly
  * using the live browser `_enza_session` cookie + official `userSupportIdols/statusMax` voiceHash
  * and uploads missing tracks (plus official track titles) to R2.
+ * When `supportIdolIds` is omitted, sweeps ALL whisper S cards found in `ASSET_MAP`.
  */
 export async function syncWhisperVoicesToGateway(opts: {
   supportIdolIds?: readonly string[];
@@ -669,7 +709,7 @@ export async function syncWhisperVoicesToGateway(opts: {
     opts.supportIdolIds && opts.supportIdolIds.length > 0
       ? Array.from(new Set(opts.supportIdolIds.map((id) => id.trim()).filter(Boolean)))
       : Array.from(discovery.byCard.keys()).sort((a, b) =>
-          a.localeCompare(b, undefined, { numeric: true }),
+          b.localeCompare(a, undefined, { numeric: true }),
         );
 
   const summary: WhisperSyncSummary = {
@@ -681,6 +721,16 @@ export async function syncWhisperVoicesToGateway(opts: {
     missingCards: [],
   };
 
+  if (targetIds.length === 0) {
+    opts.onLog?.('info', '当前游戏资源清单未检测到耳语语音 S 卡。');
+    return summary;
+  }
+
+  opts.onLog?.(
+    'info',
+    `全量检索到 ${targetIds.length} 张耳语 S 卡（清单共 ${discovery.totalTracks} 条音频），开始逐卡核验...`,
+  );
+
   let totalPlannedTracks = targetIds.reduce(
     (acc, id) => acc + (discovery.byCard.get(id)?.length ?? 0),
     0,
@@ -691,9 +741,37 @@ export async function syncWhisperVoicesToGateway(opts: {
     if (opts.signal?.aborted) break;
     summary.checkedCards += 1;
 
+    const assetTracks = discovery.byCard.get(supportIdolId) ?? [];
+    const existingState = opts.force
+      ? { filenames: new Set<string>(), untitledCount: 0 }
+      : await fetchExistingWhisperCardState(cfg.url, supportIdolId, opts.signal);
+
+    const nonPreviewAssetTracks = assetTracks.filter(
+      (t) => !isGachaPreviewClip(supportIdolId, t.filename),
+    );
+    const allNonPreviewAlreadyInR2 =
+      !opts.force &&
+      nonPreviewAssetTracks.length > 0 &&
+      nonPreviewAssetTracks.every((t) => existingState.filenames.has(t.filename.toLowerCase()));
+
+    if (allNonPreviewAlreadyInR2 && existingState.untitledCount === 0) {
+      summary.checkedTracks += assetTracks.length;
+      summary.skippedTracks += nonPreviewAssetTracks.length;
+      opts.onProgress?.(
+        `耳语核验 (${summary.checkedCards}/${targetIds.length}) ${supportIdolId} 已全齐`,
+        summary.checkedTracks,
+        Math.max(1, totalPlannedTracks),
+      );
+      opts.onLog?.(
+        'skip',
+        `[${summary.checkedCards}/${targetIds.length}] 耳语卡 ${supportIdolId}（${nonPreviewAssetTracks.length} 轨）已全部在 R2，跳过`,
+      );
+      opts.onSummaryChange?.({ ...summary });
+      continue;
+    }
+
     // Fetch official per-track voiceHash & titles via game's authenticated API_CLIENT
     const apiMetaMap = await fetchWhisperMetaFromGameApi(opts.apiClient, supportIdolId);
-    const assetTracks = discovery.byCard.get(supportIdolId) ?? [];
 
     // Merge ASSET_MAP tracks with API tracks so tracks with voiceHash are always covered
     const trackByFile = new Map<string, WhisperTrackAsset>();
@@ -736,7 +814,7 @@ export async function syncWhisperVoicesToGateway(opts: {
     const hashCount = Array.from(apiMetaMap.values()).filter((m) => m.voiceHash).length;
     opts.onLog?.(
       'info',
-      `耳语卡 ${supportIdolId} 发现 ${tracks.length} 条音频（官服 voiceHash 命中 ${hashCount}/${tracks.length}），开始核验与直采...`,
+      `[${summary.checkedCards}/${targetIds.length}] 耳语卡 ${supportIdolId} 发现 ${tracks.length} 条记录（正片 voiceHash ${hashCount} 轨），开始补采...`,
     );
 
     const titlesToSave: Record<string, string> = {};
@@ -744,23 +822,33 @@ export async function syncWhisperVoicesToGateway(opts: {
       if (meta.title) titlesToSave[meta.filename] = meta.title;
     }
 
+    let uploadedInCard = 0;
+
     for (const track of tracks) {
       if (opts.signal?.aborted) break;
       summary.checkedTracks += 1;
       opts.onProgress?.(
-        `直采耳语 (${summary.checkedTracks}/${Math.max(1, totalPlannedTracks)}) ${supportIdolId}/${track.filename}`,
+        `直采耳语 (${summary.checkedCards}/${targetIds.length}) ${supportIdolId}/${track.filename}`,
         summary.checkedTracks,
         Math.max(1, totalPlannedTracks),
       );
 
-      if (!opts.force && (await existsInGatewayR2(cfg.url, track.relPath, opts.signal))) {
+      const lowerFile = track.filename.toLowerCase();
+      const trackMeta = apiMetaMap.get(lowerFile);
+
+      // Ignore gacha-only preview clip (`<id>00.m4a`) when absent from official idolWhisperVoices
+      if (!trackMeta && apiMetaMap.size > 0 && isGachaPreviewClip(supportIdolId, track.filename)) {
+        opts.onLog?.('skip', `忽略卡池试听切片 ${track.filename}（非正片轨）`);
+        continue;
+      }
+
+      if (!opts.force && existingState.filenames.has(lowerFile)) {
         summary.skippedTracks += 1;
         opts.onLog?.('skip', `耳语 ${track.relPath} 已在 R2，跳过`);
         opts.onSummaryChange?.({ ...summary });
         continue;
       }
 
-      const trackMeta = apiMetaMap.get(track.filename.toLowerCase());
       const voiceHash = trackMeta?.voiceHash || '';
       const cardHash = opts.cardHashes?.get(supportIdolId) || '';
       const urlCandidates: string[] = [];
@@ -840,6 +928,7 @@ export async function syncWhisperVoicesToGateway(opts: {
           90_000,
         );
         summary.uploadedTracks += 1;
+        uploadedInCard += 1;
         const sizeMb = (downloadedBuf.byteLength / (1024 * 1024)).toFixed(2);
         opts.onLog?.(
           'ok',
@@ -857,8 +946,12 @@ export async function syncWhisperVoicesToGateway(opts: {
       }
     }
 
-    // Upload official Japanese track titles metadata so Studio displays human-friendly track names
-    if (!opts.signal?.aborted && Object.keys(titlesToSave).length > 0) {
+    // Upload official Japanese track titles metadata whenever new tracks uploaded or titles missing
+    if (
+      !opts.signal?.aborted &&
+      Object.keys(titlesToSave).length > 0 &&
+      (uploadedInCard > 0 || existingState.untitledCount > 0)
+    ) {
       const metaOk = await upsertWhisperTitlesToGateway(cfg, supportIdolId, titlesToSave, opts.signal);
       if (metaOk) {
         opts.onLog?.(
@@ -1150,7 +1243,6 @@ export async function syncRecentOfficialCardsToGateway(opts: {
   const cards = (Array.isArray(recentRaw) ? recentRaw : []).slice(0, opts.limit ?? 8) as RecentCardItem[];
   opts.onLog?.('info', `获取到 ${cards.length} 张最近更新卡片，开始逐卡核验...`);
   const knownStories = buildKnownStorySet(opts.assetMap);
-  const whisperDiscovery = discoverWhisperAssetsInAssetMap(opts.assetMap);
 
   const summary: OfficialCardSyncSummary = {
     checkedCards: 0,
@@ -1312,28 +1404,10 @@ export async function syncRecentOfficialCardsToGateway(opts: {
       summary.failedCards += 1;
       opts.onSummaryChange?.({ ...summary });
     }
-
-    // Automatically collect S-card whisper voices if this Support card has tracks in ASSET_MAP
-    if (!opts.signal?.aborted && isSupport && whisperDiscovery.byCard.has(enzaId)) {
-      const whisperRes = await syncWhisperVoicesToGateway({
-        supportIdolIds: [enzaId],
-        cardHashes: cardHash ? new Map([[enzaId, cardHash]]) : undefined,
-        assetMap: opts.assetMap,
-        requireFn: opts.requireFn,
-        apiClient: opts.apiClient,
-        cfg,
-        signal: opts.signal,
-        onLog: opts.onLog,
-      });
-      summary.uploadedWhispers += whisperRes.uploadedTracks;
-      summary.skippedWhispers += whisperRes.skippedTracks;
-      summary.failedWhispers += whisperRes.failedTracks;
-      opts.onSummaryChange?.({ ...summary });
-    }
   }
 
   if (!opts.signal?.aborted && catalogItems.length > 0) {
-    opts.onLog?.('info', `正在向网关登记 ${catalogItems.length} 条新卡目录元数据...`);
+    opts.onLog?.('info', `正在核验 ${catalogItems.length} 条新卡目录元数据...`);
     const upsertRes = await gmRequest({
       method: 'POST',
       url: `${cfg.url}/api/catalog/upsert`,
@@ -1346,8 +1420,23 @@ export async function syncRecentOfficialCardsToGateway(opts: {
       signal: opts.signal,
     });
     if (upsertRes.status >= 200 && upsertRes.status < 300) {
-      summary.upsertedCatalogEntries = catalogItems.length;
-      opts.onLog?.('ok', `已登记 ${catalogItems.length} 条新卡目录到 R2`);
+      let added = catalogItems.length;
+      let changed = true;
+      try {
+        const parsed = JSON.parse(upsertRes.responseText) as { added?: number; changed?: boolean };
+        if (typeof parsed.added === 'number') added = parsed.added;
+        if (typeof parsed.changed === 'boolean') changed = parsed.changed;
+      } catch {
+        // Keep defaults
+      }
+      summary.upsertedCatalogEntries = added;
+      if (added > 0) {
+        opts.onLog?.('ok', `已新增登记 ${added} 条新卡目录到 R2`);
+      } else if (changed) {
+        opts.onLog?.('ok', `已更新 ${catalogItems.length} 条已有卡片目录元数据`);
+      } else {
+        opts.onLog?.('skip', `${catalogItems.length} 条卡片目录均已在 R2，无需重复写入`);
+      }
       opts.onSummaryChange?.({ ...summary });
     } else {
       opts.onLog?.('err', `目录登记失败 (HTTP ${upsertRes.status})`);

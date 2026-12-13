@@ -14,8 +14,7 @@ export interface CollectProgressStats {
 
 export interface DirectCollectPanelCallbacks {
   onAbort?: () => void;
-  onCollectWhisperCard?: (supportIdolId: string) => void;
-  onScanWhisperCards?: () => void;
+  onCollectAllWhispers?: () => void;
 }
 
 function nowTimeStr(): string {
@@ -39,25 +38,16 @@ export class DirectCollectPanel {
   private logs: Array<{ time: string; level: CollectLogLevel; text: string }> = [];
   private running = false;
   private onAbortCb: (() => void) | null = null;
-  private onCollectWhisperCardCb: ((supportIdolId: string) => void) | null = null;
-  private onScanWhisperCardsCb: (() => void) | null = null;
+  private onCollectAllWhispersCb: (() => void) | null = null;
 
   show(callbacks?: DirectCollectPanelCallbacks): void {
     if (typeof document === 'undefined') return;
     if (callbacks?.onAbort) this.onAbortCb = callbacks.onAbort;
-    if (callbacks?.onCollectWhisperCard) {
-      this.onCollectWhisperCardCb = callbacks.onCollectWhisperCard;
-    }
-    if (callbacks?.onScanWhisperCards) {
-      this.onScanWhisperCardsCb = callbacks.onScanWhisperCards;
+    if (callbacks?.onCollectAllWhispers) {
+      this.onCollectAllWhispersCb = callbacks.onCollectAllWhispers;
     }
     if (!this.host) this.mount();
     if (this.host) this.host.style.display = 'block';
-  }
-
-  setWhisperInput(id: string): void {
-    const input = this.shadow?.getElementById('dc-whisper-id') as HTMLInputElement | null;
-    if (input) input.value = id;
   }
 
   hide(): void {
@@ -110,15 +100,13 @@ export class DirectCollectPanel {
     this.running = isRunning;
     if (!this.shadow) return;
     const stopBtn = this.shadow.getElementById('dc-stop') as HTMLButtonElement | null;
-    const whisperRunBtn = this.shadow.getElementById('dc-whisper-run') as HTMLButtonElement | null;
-    const whisperScanBtn = this.shadow.getElementById('dc-whisper-scan') as HTMLButtonElement | null;
+    const whisperAllBtn = this.shadow.getElementById('dc-whisper-all') as HTMLButtonElement | null;
     const badge = this.shadow.getElementById('dc-state');
     if (stopBtn) {
       stopBtn.disabled = !isRunning;
       stopBtn.textContent = isRunning ? '停止采集' : '已结束';
     }
-    if (whisperRunBtn) whisperRunBtn.disabled = isRunning;
-    if (whisperScanBtn) whisperScanBtn.disabled = isRunning;
+    if (whisperAllBtn) whisperAllBtn.disabled = isRunning;
     if (badge) {
       badge.textContent = finalStatus ?? (isRunning ? '采集中' : '已完成');
       badge.style.background = isRunning
@@ -233,21 +221,8 @@ export class DirectCollectPanel {
         }
         .stat-k { font-size: 9.5px; color: #94a3b8; }
         .stat-v { font-family: ui-monospace, monospace; font-size: 12.5px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
-        .whisper-bar {
-          display: flex; align-items: center; gap: 6px; margin-bottom: 9px;
-          padding: 6px 8px; border-radius: 8px;
-          background: rgba(30, 41, 59, 0.56); border: 1px solid rgba(168, 85, 247, 0.35);
-        }
-        .whisper-input {
-          flex: 1; min-width: 0; background: rgba(2, 6, 23, 0.85); color: #f8fafc;
-          border: 1px solid rgba(71, 85, 105, 0.7); border-radius: 6px;
-          padding: 4px 8px; font: 11.5px ui-monospace, SFMono-Regular, Consolas, monospace;
-          outline: none;
-        }
-        .whisper-input:focus { border-color: #c084fc; }
         .btn-whisper {
           border-color: rgba(192, 132, 252, 0.5); background: rgba(147, 51, 234, 0.22); color: #e9d5ff;
-          flex: 0 0 auto; padding: 4px 9px; font-size: 11px;
         }
         .btn-whisper:hover:not(:disabled) { background: rgba(147, 51, 234, 0.36); }
         #dc-log {
@@ -301,26 +276,14 @@ export class DirectCollectPanel {
           <div class="stat"><div class="stat-k">新传卡图</div><div class="stat-v" id="dc-img">+0</div></div>
           <div class="stat"><div class="stat-k">新传剧情</div><div class="stat-v" id="dc-story">+0</div></div>
           <div class="stat"><div class="stat-k">新传耳语</div><div class="stat-v" id="dc-whisper">+0</div></div>
-          <div class="stat"><div class="stat-k">登记目录</div><div class="stat-v" id="dc-cat">+0</div></div>
+          <div class="stat"><div class="stat-k">新增目录</div><div class="stat-v" id="dc-cat">+0</div></div>
           <div class="stat"><div class="stat-k">跳过 / 失败</div><div class="stat-v" id="dc-skip">0 / 0</div></div>
-        </div>
-
-        <div class="whisper-bar">
-          <input
-            type="text"
-            class="whisper-input"
-            id="dc-whisper-id"
-            placeholder="S 卡耳语 ID（如 2040120190）"
-            inputmode="numeric"
-            spellcheck="false"
-          />
-          <button type="button" class="btn btn-whisper" id="dc-whisper-run">定向采耳语</button>
-          <button type="button" class="btn" id="dc-whisper-scan" style="padding:4px 8px;font-size:11px;flex:0 0 auto">检测耳语卡</button>
         </div>
 
         <div id="dc-log"></div>
 
         <div class="btns">
+          <button type="button" class="btn btn-whisper" id="dc-whisper-all">全量采耳语</button>
           <button type="button" class="btn" id="dc-copy">复制日志</button>
           <button type="button" class="btn btn-stop" id="dc-stop">停止采集</button>
         </div>
@@ -354,19 +317,9 @@ export class DirectCollectPanel {
       this.appendLog('warn', '收到停止请求，正在中止当前采集...');
       this.onAbortCb?.();
     });
-    const runWhisperInput = () => {
+    shadow.getElementById('dc-whisper-all')?.addEventListener('click', () => {
       if (this.running) return;
-      const input = shadow.getElementById('dc-whisper-id') as HTMLInputElement | null;
-      const val = (input?.value || '').trim();
-      this.onCollectWhisperCardCb?.(val);
-    };
-    shadow.getElementById('dc-whisper-run')?.addEventListener('click', runWhisperInput);
-    shadow.getElementById('dc-whisper-id')?.addEventListener('keydown', (ev) => {
-      if ((ev as KeyboardEvent).key === 'Enter') runWhisperInput();
-    });
-    shadow.getElementById('dc-whisper-scan')?.addEventListener('click', () => {
-      if (this.running) return;
-      this.onScanWhisperCardsCb?.();
+      this.onCollectAllWhispersCb?.();
     });
   }
 }

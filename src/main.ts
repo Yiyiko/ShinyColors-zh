@@ -3,7 +3,6 @@ import { BilingualStore } from './core';
 import { DataRepository } from './data';
 import {
   StoryEditorStore,
-  discoverWhisperAssetsInAssetMap,
   formatRadarSummaryText,
   pushStorySnapshotToGateway,
   readAssetGatewayConfig,
@@ -260,13 +259,8 @@ async function bootstrap(): Promise<void> {
       };
       const syncStats = () => directCollectPanel.setStats({ ...liveStats });
 
-      const runTargetedWhisperCollect = async (rawSupportIdolId: string) => {
+      const runFullWhisperSweep = async () => {
         if (directCollectBusy) return;
-        const cleanId = rawSupportIdolId.trim();
-        if (!/^\d{6,12}$/.test(cleanId)) {
-          showToast('请输入有效的 S 卡 supportIdolId（例如 2040120190）', { variant: 'warn' });
-          return;
-        }
         const activeCfg = readAssetGatewayConfig();
         if (!activeCfg.token) {
           showToast('请先点击「配置自有资源网关」填入 ADMIN_TOKEN', { variant: 'warn' });
@@ -289,13 +283,11 @@ async function bootstrap(): Promise<void> {
           skipped: 0,
           failed: 0,
         };
-        directCollectPanel.reset(`定向直采 S 卡耳语：${cleanId}...`);
+        directCollectPanel.reset('全量检索并补采全部 S 卡耳语语音...');
         directCollectPanel.appendLog('info', `目标网关：${activeCfg.url}`);
-        directCollectPanel.appendLog('info', `开始免 Cookie 定向直采 S 卡 ${cleanId} 耳语语音...`);
 
         try {
           const wRes = await syncWhisperVoicesToGateway({
-            supportIdolIds: [cleanId],
             assetMap: activeMap,
             requireFn: capturedRequireFn as never,
             apiClient: ensureApiClient(),
@@ -315,66 +307,30 @@ async function bootstrap(): Promise<void> {
 
           if (wSignal.aborted) {
             directCollectPanel.setRunningState(false, '已停止');
-            directCollectPanel.appendLog('warn', '已停止耳语定向采集。');
+            directCollectPanel.appendLog('warn', '已停止全量耳语采集（已上传部分会保留，下次自动续传）。');
           } else {
-            directCollectPanel.setProgress(100, `S 卡 ${cleanId} 耳语采集完成`);
+            directCollectPanel.setProgress(100, '全量耳语检索与采集完成');
             directCollectPanel.setRunningState(false, '已完成');
-            const msg = `耳语采集完成 (${cleanId})：新传 +${wRes.uploadedTracks}｜跳过 ${wRes.skippedTracks}｜失败 ${wRes.failedTracks}`;
+            const msg = `全量耳语完成（${wRes.checkedCards} 张卡）：新传 +${wRes.uploadedTracks}｜跳过 ${wRes.skippedTracks}｜失败 ${wRes.failedTracks}`;
             directCollectPanel.appendLog('ok', msg);
             showToast(msg, { variant: 'info' });
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           directCollectPanel.setRunningState(false, wSignal.aborted ? '已停止' : '出错');
-          directCollectPanel.appendLog('err', `耳语采集失败：${msg}`);
-          showToast(`耳语采集失败：${msg}`, { variant: 'warn' });
+          directCollectPanel.appendLog('err', `全量耳语采集失败：${msg}`);
+          showToast(`全量耳语采集失败：${msg}`, { variant: 'warn' });
         } finally {
           directCollectBusy = false;
           directCollectAbort = null;
         }
       };
 
-      const scanAllWhisperCards = () => {
-        const activeMap = ensureAssetMap();
-        if (!activeMap) {
-          showToast('游戏资源清单尚未就绪', { variant: 'warn' });
-          return;
-        }
-        const discovered = discoverWhisperAssetsInAssetMap(activeMap);
-        if (discovered.byCard.size === 0) {
-          directCollectPanel.appendLog(
-            'warn',
-            `当前游戏资源清单未检测到 sounds/voice/whisper/ 音轨${
-              discovered.diagnosticSamples.length > 0
-                ? `（样例：${discovered.diagnosticSamples.join(', ')}）`
-                : ''
-            }`,
-          );
-          return;
-        }
-        const ids = Array.from(discovered.byCard.keys()).sort((a, b) =>
-          b.localeCompare(a, undefined, { numeric: true }),
-        );
-        directCollectPanel.appendLog(
-          'ok',
-          `游戏清单共检测到 ${ids.length} 张耳语 S 卡（共 ${discovered.totalTracks} 条音频）：`,
-        );
-        for (const id of ids.slice(0, 25)) {
-          const cnt = discovered.byCard.get(id)?.length ?? 0;
-          directCollectPanel.appendLog('info', `  • ${id}（${cnt} 轨）`);
-        }
-        if (ids.length > 25) {
-          directCollectPanel.appendLog('info', `  … 其余 ${ids.length - 25} 张卡已省略`);
-        }
-        directCollectPanel.setWhisperInput(ids[0]);
-      };
-
       directCollectPanel.show({
         onAbort: () => directCollectAbort?.abort(),
-        onCollectWhisperCard: (id) => {
-          void runTargetedWhisperCollect(id);
+        onCollectAllWhispers: () => {
+          void runFullWhisperSweep();
         },
-        onScanWhisperCards: scanAllWhisperCards,
       });
       directCollectPanel.reset('准备启动一键直采...');
       directCollectPanel.appendLog('info', `目标网关：${cfg.url}`);
@@ -460,6 +416,33 @@ async function bootstrap(): Promise<void> {
               directCollectPanel.appendLog('info', '雷达暂无待补采的新剧情。');
             }
           }
+        }
+
+        if (!signal.aborted) {
+          const baseSkipped = liveStats.skipped;
+          const baseFailed = liveStats.failed;
+          const whisperRes = await syncWhisperVoicesToGateway({
+            assetMap,
+            requireFn: capturedRequireFn as never,
+            apiClient: ensureApiClient(),
+            cfg,
+            signal,
+            onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
+            onProgress: (msg, done = 0, total = 1) => {
+              const pct = 75 + Math.round((done / Math.max(1, total)) * 23);
+              directCollectPanel.setProgress(pct, msg);
+            },
+            onSummaryChange: (s) => {
+              liveStats.uploadedWhispers = s.uploadedTracks;
+              liveStats.skipped = baseSkipped + s.skippedTracks;
+              liveStats.failed = baseFailed + s.failedTracks;
+              syncStats();
+            },
+          });
+          liveStats.uploadedWhispers = whisperRes.uploadedTracks;
+          liveStats.skipped = baseSkipped + whisperRes.skippedTracks;
+          liveStats.failed = baseFailed + whisperRes.failedTracks;
+          syncStats();
         }
 
         if (signal.aborted) {
