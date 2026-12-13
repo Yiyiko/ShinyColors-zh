@@ -5,10 +5,14 @@ import {
   StoryEditorStore,
   exportRadarReportJson,
   formatRadarSummaryText,
+  pushStorySnapshotToGateway,
+  readAssetGatewayConfig,
   readStoryRadarBaseline,
   readStoryRadarFlag,
   scanRadarDiff,
+  syncRecentOfficialCardsToGateway,
   toggleStoryRadarFlag,
+  writeAssetGatewayConfig,
   writeStoryRadarBaseline,
   type StoryRadarScanResult,
 } from './dev';
@@ -35,6 +39,7 @@ import {
   formatBilingualModeLabel,
   formatMtSummaryLabel,
   registerUserscriptMenus,
+  showToast,
   TranslateSettingsPanel,
 } from './ui';
 
@@ -85,10 +90,10 @@ async function bootstrap(): Promise<void> {
   let capturedRequireFn: ((id: number | string) => unknown) | null = null;
   let capturedAppBundle: string | null = null;
   let capturedExtraHints: Record<string, readonly number[]> | undefined;
-  let cachedAssetMap: { getUrls?: () => unknown[] } | null = null;
+  let cachedAssetMap: { getUrls?: () => unknown[]; getQueryString?: (urlOrPath: string) => string } | null = null;
   let lastRadarResult: StoryRadarScanResult | null = null;
 
-  const runStoryRadarScan = async (): Promise<StoryRadarScanResult | null> => {
+  const ensureAssetMap = () => {
     if (!capturedRequireFn) return null;
     if (!cachedAssetMap) {
       const located = locateAllModules(capturedRequireFn as never, {
@@ -96,15 +101,23 @@ async function bootstrap(): Promise<void> {
         extraHints: capturedExtraHints,
         names: ['ASSET_MAP'],
       });
-      const val = located.ASSET_MAP?.value as { getUrls?: () => unknown[] } | null;
+      const val = located.ASSET_MAP?.value as {
+        getUrls?: () => unknown[];
+        getQueryString?: (urlOrPath: string) => string;
+      } | null;
       if (val && typeof val.getUrls === 'function') {
         cachedAssetMap = val;
       }
     }
-    if (!cachedAssetMap || typeof cachedAssetMap.getUrls !== 'function') {
+    return cachedAssetMap;
+  };
+
+  const runStoryRadarScan = async (): Promise<StoryRadarScanResult | null> => {
+    const assetMap = ensureAssetMap();
+    if (!assetMap || typeof assetMap.getUrls !== 'function') {
       return null;
     }
-    const urls = cachedAssetMap.getUrls();
+    const urls = assetMap.getUrls();
     if (!Array.isArray(urls) || urls.length === 0) return null;
 
     const storyIndex = await repo.getStoryIndex();
@@ -183,6 +196,64 @@ async function bootstrap(): Promise<void> {
       count: editor.getUntranslatedVoiceCount(),
       csv: editor.exportUntranslatedVoicesCsv(),
     }),
+    onConfigureAssetGateway: () => {
+      const cur = readAssetGatewayConfig();
+      const nextUrl = prompt(
+        '输入自有资源网关地址（默认 https://assets.283-studio.org）：',
+        cur.url,
+      );
+      if (nextUrl === null) return;
+      const nextToken = prompt(
+        '输入网关 ADMIN_TOKEN（仅保存在本机浏览器 localStorage，留空可清除）：',
+        cur.token,
+      );
+      if (nextToken === null) return;
+      const saved = writeAssetGatewayConfig({ url: nextUrl, token: nextToken });
+      showToast(
+        saved.token
+          ? `自有资源网关已配置：${saved.url}`
+          : `网关地址已更新（未配置 ADMIN_TOKEN，仅只读）`,
+        { variant: 'info' },
+      );
+    },
+    onPushCurrentStoryToGateway: async () => {
+      const snap = editor.getLastStory();
+      if (!snap) {
+        showToast('当前尚未加载任何剧情，进入剧情后再推送', { variant: 'warn' });
+        return;
+      }
+      try {
+        showToast(`正在推送剧情 ${snap.path} 到自有资源网关...`, { variant: 'info' });
+        const res = await pushStorySnapshotToGateway(snap);
+        showToast(`推送成功：${res.path} (${res.bytes} 字节)`, { variant: 'info' });
+      } catch (err) {
+        showToast(`推送失败：${err instanceof Error ? err.message : String(err)}`, {
+          variant: 'warn',
+        });
+      }
+    },
+    onSyncOfficialCardsToGateway: async () => {
+      const assetMap = ensureAssetMap();
+      if (!assetMap || !capturedRequireFn) {
+        showToast('游戏资源解析模块尚未就绪，请进入游戏主页后再采集', { variant: 'warn' });
+        return;
+      }
+      try {
+        showToast('正在从官服直采最新卡图与目录到自有资源网关...', { variant: 'info' });
+        const res = await syncRecentOfficialCardsToGateway({
+          assetMap,
+          requireFn: capturedRequireFn as never,
+        });
+        showToast(
+          `官服直采完成：检查 ${res.checkedCards} 卡，新传 ${res.uploadedImages} 图（跳过 ${res.skippedImages}），登记目录 ${res.upsertedCatalogEntries} 项`,
+          { variant: 'info' },
+        );
+      } catch (err) {
+        showToast(`官服直采失败：${err instanceof Error ? err.message : String(err)}`, {
+          variant: 'warn',
+        });
+      }
+    },
   });
 
   floatingEntry = new FloatingEntry({

@@ -75,6 +75,9 @@ export interface DiagnosticsPanelActions {
   getBilingualModeLabel?: () => string;
   getMtSummaryLabel?: () => string;
   getUntranslatedVoicesCsv?: () => { count: number; csv: string | null };
+  onConfigureAssetGateway?: () => void;
+  onPushCurrentStoryToGateway?: () => Promise<void>;
+  onSyncOfficialCardsToGateway?: () => Promise<void>;
 }
 
 function pickLocalCsvFile(): Promise<string | null> {
@@ -536,6 +539,9 @@ export class DiagnosticsPanel {
             <button type="button" class="tool-btn" id="btn-export-voices">导出未翻语音 CSV (${voiceInfo.count})</button>
             <button type="button" class="tool-btn" id="btn-custom-source">设置自定义数据源 URL</button>
             <button type="button" class="tool-btn" id="btn-clear">清空本地翻译缓存</button>
+            <button type="button" class="tool-btn" id="btn-gateway-cfg">配置自有资源网关</button>
+            <button type="button" class="tool-btn" id="btn-gateway-story">推送当前剧情到自有源</button>
+            <button type="button" class="tool-btn" id="btn-gateway-cards">官服直采最新卡图+目录</button>
           </div>
         </details>
 
@@ -702,6 +708,15 @@ export class DiagnosticsPanel {
     this.shadow.getElementById('btn-clear')?.addEventListener('click', async () => {
       await this.actions?.onClearCache?.();
       showToast('本地翻译缓存已清空', { variant: 'info' });
+    });
+    this.shadow.getElementById('btn-gateway-cfg')?.addEventListener('click', () => {
+      this.actions?.onConfigureAssetGateway?.();
+    });
+    this.shadow.getElementById('btn-gateway-story')?.addEventListener('click', () => {
+      void this.actions?.onPushCurrentStoryToGateway?.();
+    });
+    this.shadow.getElementById('btn-gateway-cards')?.addEventListener('click', () => {
+      void this.actions?.onSyncOfficialCardsToGateway?.();
     });
     this.shadow.getElementById('btn-copy')?.addEventListener('click', () => {
       const text = JSON.stringify(this.store.getSnapshot(), null, 2);

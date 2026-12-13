@@ -8,10 +8,10 @@ declare global {
   ): string | number | void;
 
   interface GMXmlHttpRequestDetails {
-    method: 'GET' | 'POST' | 'HEAD';
+    method: 'GET' | 'POST' | 'PUT' | 'HEAD';
     url: string;
     headers?: Record<string, string>;
-    data?: string;
+    data?: string | Blob | ArrayBuffer;
     anonymous?: boolean;
     timeout?: number;
     responseType?: 'text' | 'json' | 'arraybuffer' | 'blob';
@@ -20,6 +20,7 @@ declare global {
       statusText: string;
       responseText: string;
       response: unknown;
+      responseHeaders?: string;
     }) => void;
     onerror?: (error: unknown) => void;
     ontimeout?: () => void;

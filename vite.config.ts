@@ -25,6 +25,8 @@ export default defineConfig({
         grant: ['GM_registerMenuCommand', 'GM_xmlhttpRequest', 'unsafeWindow'],
         connect: [
           `${REPO_OWNER}.github.io`,
+          'assets.283-studio.org',
+          'api.shinycolors.moe',
           'cdn.jsdelivr.net',
           'clients5.google.com',
           'translate.googleapis.com',

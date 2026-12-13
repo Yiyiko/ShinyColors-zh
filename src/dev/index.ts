@@ -1,4 +1,15 @@
 export {
+  ASSET_GATEWAY_TOKEN_KEY,
+  ASSET_GATEWAY_URL_KEY,
+  DEFAULT_ASSET_GATEWAY_URL,
+  pushStorySnapshotToGateway,
+  readAssetGatewayConfig,
+  syncRecentOfficialCardsToGateway,
+  writeAssetGatewayConfig,
+  type AssetGatewayConfig,
+  type OfficialCardSyncSummary,
+} from './asset-collector';
+export {
   StoryEditorStore,
   triggerTextDownload,
   type CapturedStorySnapshot,
