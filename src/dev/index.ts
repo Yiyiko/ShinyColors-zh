@@ -4,10 +4,13 @@ export {
   DEFAULT_ASSET_GATEWAY_URL,
   pushStorySnapshotToGateway,
   readAssetGatewayConfig,
+  syncOfficialStoriesToGateway,
   syncRecentOfficialCardsToGateway,
   writeAssetGatewayConfig,
   type AssetGatewayConfig,
   type OfficialCardSyncSummary,
+  type OfficialStoryBatchSummary,
+  type RawScenarioLoader,
 } from './asset-collector';
 export {
   StoryEditorStore,

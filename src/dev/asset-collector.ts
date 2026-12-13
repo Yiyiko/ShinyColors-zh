@@ -16,9 +16,20 @@ export interface OfficialCardSyncSummary {
   checkedCards: number;
   uploadedImages: number;
   skippedImages: number;
+  uploadedStories: number;
+  skippedStories: number;
   upsertedCatalogEntries: number;
   failedCards: number;
 }
+
+export interface OfficialStoryBatchSummary {
+  checked: number;
+  uploaded: number;
+  skipped: number;
+  failed: number;
+}
+
+export type RawScenarioLoader = (rawPath: string) => Promise<unknown>;
 
 interface RecentCardItem {
   enzaId?: string;
@@ -297,14 +308,114 @@ function dateStrToUnix(dateStr: string | undefined): number | undefined {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
 }
 
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchRawOfficialStoryJson(
+  rawScenarioLoad: RawScenarioLoader,
+  logicalPath: string,
+): Promise<unknown[] | null> {
+  const clean = logicalPath.trim().replace(/^\/+/, '').replace(/^assets\/json\//, '').replace(/^json\//, '');
+  if (!clean || !clean.endsWith('.json')) return null;
+
+  for (const candidate of [`assets/json/${clean}`, clean]) {
+    try {
+      const res = await rawScenarioLoad(candidate);
+      if (Array.isArray(res) && res.length > 0) {
+        return res;
+      }
+    } catch {
+      // Try next candidate format
+    }
+  }
+  return null;
+}
+
+async function uploadStoryJsonIfMissing(
+  cfg: AssetGatewayConfig,
+  rawScenarioLoad: RawScenarioLoader,
+  logicalPath: string,
+): Promise<'uploaded' | 'skipped' | 'failed'> {
+  const clean = logicalPath.trim().replace(/^\/+/, '').replace(/^assets\/json\//, '').replace(/^json\//, '');
+  const relPath = `json/${clean}`;
+  if (await existsInGatewayR2(cfg.url, relPath)) {
+    return 'skipped';
+  }
+  const items = await fetchRawOfficialStoryJson(rawScenarioLoad, clean);
+  if (!items || items.length === 0) {
+    return 'failed';
+  }
+  const jsonText = JSON.stringify(items);
+  const encoded = relPath.split('/').map(encodeURIComponent).join('/');
+  const res = await gmRequest({
+    method: 'PUT',
+    url: `${cfg.url}/api/upload/${encoded}`,
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json; charset=utf-8',
+    },
+    data: jsonText,
+    timeout: 25_000,
+  });
+  return res.status >= 200 && res.status < 300 ? 'uploaded' : 'failed';
+}
+
 /**
- * Fetches recent card metadata from api.shinycolors.moe, pulls official card artwork directly
- * using the logged-in game's encrypted CDN resolver, uploads missing images to your R2 gateway,
- * and registers the card & episodes into `/api/catalog/upsert`.
+ * Pulls and decrypts missing official scenario JSONs for a batch of story paths (e.g. from Story Radar)
+ * directly via the game's original SCENARIO.load and uploads them into your R2 gateway.
+ */
+export async function syncOfficialStoriesToGateway(opts: {
+  paths: readonly string[];
+  rawScenarioLoad: RawScenarioLoader | null;
+  cfg?: AssetGatewayConfig;
+  limit?: number;
+}): Promise<OfficialStoryBatchSummary> {
+  const cfg = opts.cfg ?? readAssetGatewayConfig();
+  if (!cfg.token) {
+    throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
+  }
+  if (!opts.rawScenarioLoad) {
+    throw new Error('游戏原生 SCENARIO.load 尚未就绪，请进入游戏主页后再试');
+  }
+
+  const unique = Array.from(new Set(opts.paths.filter(Boolean))).slice(0, opts.limit ?? 25);
+  const summary: OfficialStoryBatchSummary = {
+    checked: 0,
+    uploaded: 0,
+    skipped: 0,
+    failed: 0,
+  };
+
+  for (const storyPath of unique) {
+    summary.checked += 1;
+    try {
+      const outcome = await uploadStoryJsonIfMissing(cfg, opts.rawScenarioLoad, storyPath);
+      if (outcome === 'uploaded') {
+        summary.uploaded += 1;
+        await sleepMs(250);
+      } else if (outcome === 'skipped') {
+        summary.skipped += 1;
+      } else {
+        summary.failed += 1;
+      }
+    } catch {
+      summary.failed += 1;
+    }
+  }
+
+  return summary;
+}
+
+/**
+ * Fetches recent card metadata from api.shinycolors.moe, pulls official card artwork AND raw story JSONs
+ * directly using the logged-in game's encrypted CDN resolver & SCENARIO.load, uploads missing assets
+ * to your R2 gateway, and registers the card & episodes into `/api/catalog/upsert`.
  */
 export async function syncRecentOfficialCardsToGateway(opts: {
   assetMap: AssetMapLike | null;
   requireFn: WebpackRequire | null;
+  rawScenarioLoad?: RawScenarioLoader | null;
   cfg?: AssetGatewayConfig;
   limit?: number;
 }): Promise<OfficialCardSyncSummary> {
@@ -329,6 +440,8 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     checkedCards: 0,
     uploadedImages: 0,
     skippedImages: 0,
+    uploadedStories: 0,
+    skippedStories: 0,
     upsertedCatalogEntries: 0,
     failedCards: 0,
   };
@@ -377,7 +490,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
       }
     }
 
-    // Fetch episode links for catalog registration
+    // Fetch episode links for catalog registration AND directly pull raw decrypted story JSONs
     if (card.cardUuid) {
       try {
         const epEndpoint = isProduce ? 'pCardInfo' : 'sCardInfo';
@@ -410,6 +523,23 @@ export async function syncRecentOfficialCardsToGateway(opts: {
               communications: comms,
             },
           });
+
+          // Directly pull & decrypt any missing episode JSONs for this card via native SCENARIO.load
+          if (opts.rawScenarioLoad) {
+            for (const comm of comms) {
+              try {
+                const outcome = await uploadStoryJsonIfMissing(cfg, opts.rawScenarioLoad, comm.jsonPath);
+                if (outcome === 'uploaded') {
+                  summary.uploadedStories += 1;
+                  await sleepMs(200);
+                } else if (outcome === 'skipped') {
+                  summary.skippedStories += 1;
+                }
+              } catch {
+                // Non-fatal; continue remaining episodes
+              }
+            }
+          }
         }
       } catch {
         cardHadErr = true;

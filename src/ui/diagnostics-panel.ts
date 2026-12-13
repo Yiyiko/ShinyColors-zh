@@ -78,6 +78,7 @@ export interface DiagnosticsPanelActions {
   onConfigureAssetGateway?: () => void;
   onPushCurrentStoryToGateway?: () => Promise<void>;
   onSyncOfficialCardsToGateway?: () => Promise<void>;
+  onSyncRadarStoriesToGateway?: () => Promise<void>;
 }
 
 function pickLocalCsvFile(): Promise<string | null> {
@@ -541,7 +542,8 @@ export class DiagnosticsPanel {
             <button type="button" class="tool-btn" id="btn-clear">清空本地翻译缓存</button>
             <button type="button" class="tool-btn" id="btn-gateway-cfg">配置自有资源网关</button>
             <button type="button" class="tool-btn" id="btn-gateway-story">推送当前剧情到自有源</button>
-            <button type="button" class="tool-btn" id="btn-gateway-cards">官服直采最新卡图+目录</button>
+            <button type="button" class="tool-btn" id="btn-gateway-cards">官服直采最新卡图+剧情</button>
+            <button type="button" class="tool-btn" id="btn-gateway-radar-stories">直采雷达新剧情 JSON</button>
           </div>
         </details>
 
@@ -717,6 +719,9 @@ export class DiagnosticsPanel {
     });
     this.shadow.getElementById('btn-gateway-cards')?.addEventListener('click', () => {
       void this.actions?.onSyncOfficialCardsToGateway?.();
+    });
+    this.shadow.getElementById('btn-gateway-radar-stories')?.addEventListener('click', () => {
+      void this.actions?.onSyncRadarStoriesToGateway?.();
     });
     this.shadow.getElementById('btn-copy')?.addEventListener('click', () => {
       const text = JSON.stringify(this.store.getSnapshot(), null, 2);

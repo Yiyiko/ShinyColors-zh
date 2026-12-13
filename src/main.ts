@@ -10,10 +10,12 @@ import {
   readStoryRadarBaseline,
   readStoryRadarFlag,
   scanRadarDiff,
+  syncOfficialStoriesToGateway,
   syncRecentOfficialCardsToGateway,
   toggleStoryRadarFlag,
   writeAssetGatewayConfig,
   writeStoryRadarBaseline,
+  type RawScenarioLoader,
   type StoryRadarScanResult,
 } from './dev';
 import {
@@ -91,6 +93,7 @@ async function bootstrap(): Promise<void> {
   let capturedAppBundle: string | null = null;
   let capturedExtraHints: Record<string, readonly number[]> | undefined;
   let cachedAssetMap: { getUrls?: () => unknown[]; getQueryString?: (urlOrPath: string) => string } | null = null;
+  let rawScenarioLoadFn: RawScenarioLoader | null = null;
   let lastRadarResult: StoryRadarScanResult | null = null;
 
   const ensureAssetMap = () => {
@@ -239,17 +242,50 @@ async function bootstrap(): Promise<void> {
         return;
       }
       try {
-        showToast('正在从官服直采最新卡图与目录到自有资源网关...', { variant: 'info' });
+        showToast('正在从官服直采最新卡图、剧情原文 JSON 与目录...', { variant: 'info' });
         const res = await syncRecentOfficialCardsToGateway({
           assetMap,
           requireFn: capturedRequireFn as never,
+          rawScenarioLoad: rawScenarioLoadFn,
         });
         showToast(
-          `官服直采完成：检查 ${res.checkedCards} 卡，新传 ${res.uploadedImages} 图（跳过 ${res.skippedImages}），登记目录 ${res.upsertedCatalogEntries} 项`,
+          `官服直采完成：查 ${res.checkedCards} 卡｜卡图 +${res.uploadedImages}（跳过 ${res.skippedImages}）｜剧情 +${res.uploadedStories}（跳过 ${res.skippedStories}）｜目录 ${res.upsertedCatalogEntries}`,
           { variant: 'info' },
         );
       } catch (err) {
         showToast(`官服直采失败：${err instanceof Error ? err.message : String(err)}`, {
+          variant: 'warn',
+        });
+      }
+    },
+    onSyncRadarStoriesToGateway: async () => {
+      try {
+        const radar = lastRadarResult ?? (await runStoryRadarScan());
+        if (!radar) {
+          showToast('请先进入游戏主页待资源清单就绪后再直采', { variant: 'warn' });
+          return;
+        }
+        const candidates = (
+          radar.newSinceBaseline.length > 0 ? radar.newSinceBaseline : radar.uncoveredStories
+        ).map((x) => x.path);
+        if (candidates.length === 0) {
+          showToast('当前雷达没有待采集的新剧情或未覆盖剧情', { variant: 'info' });
+          return;
+        }
+        showToast(`正在直采雷达发现的剧情 JSON（最多 25 话 / 共 ${candidates.length} 候选）...`, {
+          variant: 'info',
+        });
+        const res = await syncOfficialStoriesToGateway({
+          paths: candidates,
+          rawScenarioLoad: rawScenarioLoadFn,
+          limit: 25,
+        });
+        showToast(
+          `雷达新剧情直采完成：检查 ${res.checked} 话，新传 ${res.uploaded} 话，已在 R2 跳过 ${res.skipped} 话${res.failed > 0 ? `，失败 ${res.failed}` : ''}`,
+          { variant: 'info' },
+        );
+      } catch (err) {
+        showToast(`雷达新剧情直采失败：${err instanceof Error ? err.message : String(err)}`, {
           variant: 'warn',
         });
       }
@@ -361,6 +397,13 @@ async function bootstrap(): Promise<void> {
     bilingualOverlay,
     showStoryHints: () => readStoryHintsFlag(),
   };
+
+  // Capture unwrapped official SCENARIO.load BEFORE installStoryHook wraps it,
+  // so admin direct-collection always fetches pure untranslated Japanese scenario JSON.
+  const rawScenarioMod = modules.SCENARIO?.value as { load?: (p: string) => Promise<unknown> } | null;
+  if (rawScenarioMod && typeof rawScenarioMod.load === 'function') {
+    rawScenarioLoadFn = rawScenarioMod.load.bind(rawScenarioMod);
+  }
 
   // Install remaining feature hooks concurrently; each isolates its own errors
   installStoryHook(hookCtx);
