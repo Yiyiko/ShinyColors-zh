@@ -15,6 +15,7 @@ import {
   writeAssetGatewayConfig,
   writeStoryRadarBaseline,
   type RawScenarioLoader,
+  type ScenarioModuleLike,
   type StoryRadarScanResult,
 } from './dev';
 import {
@@ -93,6 +94,8 @@ async function bootstrap(): Promise<void> {
   let capturedExtraHints: Record<string, readonly number[]> | undefined;
   let cachedAssetMap: { getUrls?: () => unknown[]; getQueryString?: (urlOrPath: string) => string } | null = null;
   let rawScenarioLoadFn: RawScenarioLoader | null = null;
+  let rawScenarioModule: ScenarioModuleLike | null = null;
+  let directCollectBusy = false;
   let lastRadarResult: StoryRadarScanResult | null = null;
 
   const ensureAssetMap = () => {
@@ -206,6 +209,10 @@ async function bootstrap(): Promise<void> {
       );
     },
     onOneClickDirectCollect: async () => {
+      if (directCollectBusy) {
+        showToast('一键直采正在进行中，请稍候...', { variant: 'info' });
+        return;
+      }
       const cfg = readAssetGatewayConfig();
       if (!cfg.token) {
         showToast('请先点击「配置自有资源网关」填入 ADMIN_TOKEN', { variant: 'warn' });
@@ -216,8 +223,9 @@ async function bootstrap(): Promise<void> {
         showToast('游戏资源模块尚未就绪，请进入游戏主页后再点一键直采', { variant: 'warn' });
         return;
       }
+      directCollectBusy = true;
       try {
-        showToast('一键直采启动：正在拉取最新卡图、解密剧情 JSON 并更新目录...', {
+        showToast('一键直采启动：正在拉取最新卡图、剧情 JSON 并更新目录...', {
           variant: 'info',
         });
 
@@ -236,7 +244,9 @@ async function bootstrap(): Promise<void> {
           assetMap,
           requireFn: capturedRequireFn as never,
           rawScenarioLoad: rawScenarioLoadFn,
+          scenarioModule: rawScenarioModule,
           cfg,
+          onProgress: (msg) => showToast(msg, { variant: 'info' }),
         });
 
         let radarUploaded = 0;
@@ -248,9 +258,13 @@ async function bootstrap(): Promise<void> {
           if (candidates.length > 0) {
             const radarRes = await syncOfficialStoriesToGateway({
               paths: candidates,
+              assetMap,
+              requireFn: capturedRequireFn as never,
               rawScenarioLoad: rawScenarioLoadFn,
+              scenarioModule: rawScenarioModule,
               cfg,
-              limit: 25,
+              limit: 15,
+              onProgress: (msg) => showToast(msg, { variant: 'info' }),
             });
             radarUploaded = radarRes.uploaded;
           }
@@ -265,6 +279,8 @@ async function bootstrap(): Promise<void> {
         showToast(`一键直采失败：${err instanceof Error ? err.message : String(err)}`, {
           variant: 'warn',
         });
+      } finally {
+        directCollectBusy = false;
       }
     },
   });
@@ -377,8 +393,9 @@ async function bootstrap(): Promise<void> {
 
   // Capture unwrapped official SCENARIO.load BEFORE installStoryHook wraps it,
   // so admin direct-collection always fetches pure untranslated Japanese scenario JSON.
-  const rawScenarioMod = modules.SCENARIO?.value as { load?: (p: string) => Promise<unknown> } | null;
+  const rawScenarioMod = modules.SCENARIO?.value as ScenarioModuleLike | null;
   if (rawScenarioMod && typeof rawScenarioMod.load === 'function') {
+    rawScenarioModule = rawScenarioMod;
     rawScenarioLoadFn = rawScenarioMod.load.bind(rawScenarioMod);
   }
 

@@ -48,7 +48,14 @@ interface CardEventItem {
 }
 
 interface AssetMapLike {
+  getUrls?: () => unknown[];
   getQueryString?: (urlOrPath: string) => string;
+}
+
+export interface ScenarioModuleLike {
+  load?: (rawPath: string, ...rest: unknown[]) => Promise<unknown>;
+  _handleError?: (...args: unknown[]) => unknown;
+  decryptResource?: (data: unknown) => unknown;
 }
 
 interface PrimEnvLike {
@@ -312,37 +319,161 @@ async function sleepMs(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchRawOfficialStoryJson(
-  rawScenarioLoad: RawScenarioLoader,
-  logicalPath: string,
-): Promise<unknown[] | null> {
-  const clean = logicalPath.trim().replace(/^\/+/, '').replace(/^assets\/json\//, '').replace(/^json\//, '');
+function buildKnownStorySet(assetMap: AssetMapLike | null): Set<string> | null {
+  if (!assetMap || typeof assetMap.getUrls !== 'function') return null;
+  const urls = assetMap.getUrls();
+  if (!Array.isArray(urls) || urls.length === 0) return null;
+  const set = new Set<string>();
+  for (const raw of urls) {
+    if (typeof raw !== 'string') continue;
+    const m = raw
+      .replace(/\\/g, '/')
+      .replace(/[?#].*$/, '')
+      .match(/(?:^|\/)json\/([a-z0-9_-]+\/[a-z0-9_-]+\.json)$/i);
+    if (m) set.add(m[1].toLowerCase());
+  }
+  return set.size > 0 ? set : null;
+}
+
+async function fetchWithTimeout(
+  win: Window,
+  url: string,
+  timeoutMs = 10_000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await win.fetch(url, {
+      credentials: 'include',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callWithTimeout<T>(promise: Promise<T>, timeoutMs = 8_000): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function fetchRawOfficialStoryJson(opts: {
+  logicalPath: string;
+  assetMap: AssetMapLike | null;
+  requireFn: WebpackRequire | null;
+  rawScenarioLoad?: RawScenarioLoader | null;
+  scenarioModule?: ScenarioModuleLike | null;
+  knownStories?: Set<string> | null;
+}): Promise<unknown[] | null> {
+  const clean = opts.logicalPath
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/^assets\/json\//, '')
+    .replace(/^json\//, '');
   if (!clean || !clean.endsWith('.json')) return null;
 
-  for (const candidate of [`assets/json/${clean}`, clean]) {
+  // Never request paths absent from ASSET_MAP (prevents 404s completely)
+  if (opts.knownStories && !opts.knownStories.has(clean.toLowerCase())) {
+    return null;
+  }
+
+  const win = getPageWindow();
+  // Step 1: Isolated direct fetch FIRST (never triggers game's fatal _handleError popup!)
+  const officialUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, `json/${clean}`, '');
+  let verifiedExists = false;
+  if (officialUrl) {
     try {
-      const res = await rawScenarioLoad(candidate);
+      const resp = await fetchWithTimeout(win, officialUrl, 10_000);
+      if (!resp.ok) {
+        return null; // 404 / unavailable — abort cleanly without touching SCENARIO module
+      }
+      verifiedExists = true;
+      const text = await resp.text();
+      const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+      if (trimmed.startsWith('[')) {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+      // Try module-level decryptResource if exposed directly
+      if (typeof opts.scenarioModule?.decryptResource === 'function') {
+        try {
+          const dec = await callWithTimeout(
+            Promise.resolve(opts.scenarioModule.decryptResource(text)),
+            5_000,
+          );
+          const parsed = typeof dec === 'string' ? (JSON.parse(dec) as unknown) : dec;
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        } catch {
+          // Fall through to muted rawScenarioLoad
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  // Step 2: Only if file is verified HTTP 200 (or direct URL unavailable), call rawScenarioLoad
+  // with _handleError muted and strict 8s timeout so it can NEVER pop the reload modal or hang.
+  if (!opts.rawScenarioLoad || (!verifiedExists && officialUrl)) return null;
+
+  const mod = opts.scenarioModule;
+  const savedHandleError = mod?._handleError;
+  if (mod && typeof savedHandleError === 'function') {
+    mod._handleError = () => undefined;
+  }
+  try {
+    for (const candidate of [`assets/json/${clean}`, `json/${clean}`, clean]) {
+      const res = await callWithTimeout(opts.rawScenarioLoad(candidate), 8_000);
       if (Array.isArray(res) && res.length > 0) {
         return res;
       }
-    } catch {
-      // Try next candidate format
+    }
+    return null;
+  } finally {
+    if (mod && typeof savedHandleError === 'function') {
+      mod._handleError = savedHandleError;
     }
   }
-  return null;
 }
 
-async function uploadStoryJsonIfMissing(
-  cfg: AssetGatewayConfig,
-  rawScenarioLoad: RawScenarioLoader,
-  logicalPath: string,
-): Promise<'uploaded' | 'skipped' | 'failed'> {
-  const clean = logicalPath.trim().replace(/^\/+/, '').replace(/^assets\/json\//, '').replace(/^json\//, '');
+async function uploadStoryJsonIfMissing(opts: {
+  cfg: AssetGatewayConfig;
+  logicalPath: string;
+  assetMap: AssetMapLike | null;
+  requireFn: WebpackRequire | null;
+  rawScenarioLoad?: RawScenarioLoader | null;
+  scenarioModule?: ScenarioModuleLike | null;
+  knownStories?: Set<string> | null;
+}): Promise<'uploaded' | 'skipped' | 'failed'> {
+  const clean = opts.logicalPath
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/^assets\/json\//, '')
+    .replace(/^json\//, '');
   const relPath = `json/${clean}`;
-  if (await existsInGatewayR2(cfg.url, relPath)) {
+  if (await existsInGatewayR2(opts.cfg.url, relPath)) {
     return 'skipped';
   }
-  const items = await fetchRawOfficialStoryJson(rawScenarioLoad, clean);
+  const items = await fetchRawOfficialStoryJson({
+    logicalPath: clean,
+    assetMap: opts.assetMap,
+    requireFn: opts.requireFn,
+    rawScenarioLoad: opts.rawScenarioLoad,
+    scenarioModule: opts.scenarioModule,
+    knownStories: opts.knownStories,
+  });
   if (!items || items.length === 0) {
     return 'failed';
   }
@@ -350,36 +481,38 @@ async function uploadStoryJsonIfMissing(
   const encoded = relPath.split('/').map(encodeURIComponent).join('/');
   const res = await gmRequest({
     method: 'PUT',
-    url: `${cfg.url}/api/upload/${encoded}`,
+    url: `${opts.cfg.url}/api/upload/${encoded}`,
     headers: {
-      Authorization: `Bearer ${cfg.token}`,
+      Authorization: `Bearer ${opts.cfg.token}`,
       'Content-Type': 'application/json; charset=utf-8',
     },
     data: jsonText,
-    timeout: 25_000,
+    timeout: 20_000,
   });
   return res.status >= 200 && res.status < 300 ? 'uploaded' : 'failed';
 }
 
 /**
  * Pulls and decrypts missing official scenario JSONs for a batch of story paths (e.g. from Story Radar)
- * directly via the game's original SCENARIO.load and uploads them into your R2 gateway.
+ * safely (pre-checking ASSET_MAP & direct fetch, muting _handleError, with strict timeouts).
  */
 export async function syncOfficialStoriesToGateway(opts: {
   paths: readonly string[];
+  assetMap: AssetMapLike | null;
+  requireFn: WebpackRequire | null;
   rawScenarioLoad: RawScenarioLoader | null;
+  scenarioModule?: ScenarioModuleLike | null;
   cfg?: AssetGatewayConfig;
   limit?: number;
+  onProgress?: (msg: string) => void;
 }): Promise<OfficialStoryBatchSummary> {
   const cfg = opts.cfg ?? readAssetGatewayConfig();
   if (!cfg.token) {
     throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
   }
-  if (!opts.rawScenarioLoad) {
-    throw new Error('游戏原生 SCENARIO.load 尚未就绪，请进入游戏主页后再试');
-  }
 
-  const unique = Array.from(new Set(opts.paths.filter(Boolean))).slice(0, opts.limit ?? 25);
+  const knownStories = buildKnownStorySet(opts.assetMap);
+  const unique = Array.from(new Set(opts.paths.filter(Boolean))).slice(0, opts.limit ?? 15);
   const summary: OfficialStoryBatchSummary = {
     checked: 0,
     uploaded: 0,
@@ -389,11 +522,20 @@ export async function syncOfficialStoriesToGateway(opts: {
 
   for (const storyPath of unique) {
     summary.checked += 1;
+    opts.onProgress?.(`直采雷达剧情 (${summary.checked}/${unique.length})...`);
     try {
-      const outcome = await uploadStoryJsonIfMissing(cfg, opts.rawScenarioLoad, storyPath);
+      const outcome = await uploadStoryJsonIfMissing({
+        cfg,
+        logicalPath: storyPath,
+        assetMap: opts.assetMap,
+        requireFn: opts.requireFn,
+        rawScenarioLoad: opts.rawScenarioLoad,
+        scenarioModule: opts.scenarioModule,
+        knownStories,
+      });
       if (outcome === 'uploaded') {
         summary.uploaded += 1;
-        await sleepMs(250);
+        await sleepMs(200);
       } else if (outcome === 'skipped') {
         summary.skipped += 1;
       } else {
@@ -409,32 +551,35 @@ export async function syncOfficialStoriesToGateway(opts: {
 
 /**
  * Fetches recent card metadata from api.shinycolors.moe, pulls official card artwork AND raw story JSONs
- * directly using the logged-in game's encrypted CDN resolver & SCENARIO.load, uploads missing assets
- * to your R2 gateway, and registers the card & episodes into `/api/catalog/upsert`.
+ * safely without triggering game error modals, uploads missing assets to R2, and registers catalog.
  */
 export async function syncRecentOfficialCardsToGateway(opts: {
   assetMap: AssetMapLike | null;
   requireFn: WebpackRequire | null;
   rawScenarioLoad?: RawScenarioLoader | null;
+  scenarioModule?: ScenarioModuleLike | null;
   cfg?: AssetGatewayConfig;
   limit?: number;
+  onProgress?: (msg: string) => void;
 }): Promise<OfficialCardSyncSummary> {
   const cfg = opts.cfg ?? readAssetGatewayConfig();
   if (!cfg.token) {
     throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
   }
 
+  opts.onProgress?.('正在拉取最新卡片清单...');
   const recentRes = await gmRequest({
     method: 'GET',
     url: `${DATASITE_API_ROOT}/info/recentUpdate`,
-    timeout: 15_000,
+    timeout: 12_000,
   });
   if (recentRes.status !== 200) {
     throw new Error(`拉取 shinycolors.moe 最新卡片列表失败 (HTTP ${recentRes.status})`);
   }
 
   const recentRaw = JSON.parse(recentRes.responseText) as unknown;
-  const cards = (Array.isArray(recentRaw) ? recentRaw : []).slice(0, opts.limit ?? 10) as RecentCardItem[];
+  const cards = (Array.isArray(recentRaw) ? recentRaw : []).slice(0, opts.limit ?? 8) as RecentCardItem[];
+  const knownStories = buildKnownStorySet(opts.assetMap);
 
   const summary: OfficialCardSyncSummary = {
     checkedCards: 0,
@@ -458,6 +603,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     if ((!isProduce && !isSupport) || !/^\d{6,12}$/.test(enzaId)) continue;
 
     summary.checkedCards += 1;
+    opts.onProgress?.(`直采新卡 (${summary.checkedCards}/${cards.length}) ${card.cardName || enzaId}...`);
 
     const artRelPaths = isProduce
       ? [
@@ -477,7 +623,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
       if (!officialUrl) continue;
 
       try {
-        const resp = await win.fetch(officialUrl, { credentials: 'include', cache: 'no-store' });
+        const resp = await fetchWithTimeout(win, officialUrl, 10_000);
         if (!resp.ok) continue;
         const ct = (resp.headers.get('Content-Type') || 'image/jpeg').toLowerCase();
         if (ct.includes('text/html')) continue;
@@ -490,7 +636,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
       }
     }
 
-    // Fetch episode links for catalog registration AND directly pull raw decrypted story JSONs
+    // Fetch episode links for catalog registration AND safely pull raw decrypted story JSONs
     if (card.cardUuid) {
       try {
         const epEndpoint = isProduce ? 'pCardInfo' : 'sCardInfo';
@@ -498,7 +644,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
         const detailRes = await gmRequest({
           method: 'GET',
           url: `${DATASITE_API_ROOT}/info/${epEndpoint}?cardId=${encodeURIComponent(card.cardUuid)}`,
-          timeout: 12_000,
+          timeout: 10_000,
         });
         if (detailRes.status === 200) {
           const detail = JSON.parse(detailRes.responseText) as Record<string, unknown>;
@@ -524,20 +670,25 @@ export async function syncRecentOfficialCardsToGateway(opts: {
             },
           });
 
-          // Directly pull & decrypt any missing episode JSONs for this card via native SCENARIO.load
-          if (opts.rawScenarioLoad) {
-            for (const comm of comms) {
-              try {
-                const outcome = await uploadStoryJsonIfMissing(cfg, opts.rawScenarioLoad, comm.jsonPath);
-                if (outcome === 'uploaded') {
-                  summary.uploadedStories += 1;
-                  await sleepMs(200);
-                } else if (outcome === 'skipped') {
-                  summary.skippedStories += 1;
-                }
-              } catch {
-                // Non-fatal; continue remaining episodes
+          for (const comm of comms) {
+            try {
+              const outcome = await uploadStoryJsonIfMissing({
+                cfg,
+                logicalPath: comm.jsonPath,
+                assetMap: opts.assetMap,
+                requireFn: opts.requireFn,
+                rawScenarioLoad: opts.rawScenarioLoad,
+                scenarioModule: opts.scenarioModule,
+                knownStories,
+              });
+              if (outcome === 'uploaded') {
+                summary.uploadedStories += 1;
+                await sleepMs(150);
+              } else if (outcome === 'skipped') {
+                summary.skippedStories += 1;
               }
+            } catch {
+              // Non-fatal
             }
           }
         }

@@ -11,6 +11,7 @@ export {
   type OfficialCardSyncSummary,
   type OfficialStoryBatchSummary,
   type RawScenarioLoader,
+  type ScenarioModuleLike,
 } from './asset-collector';
 export {
   StoryEditorStore,
