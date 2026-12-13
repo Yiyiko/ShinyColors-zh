@@ -69,16 +69,12 @@ export interface DiagnosticsPanelActions {
   isStoryRadarEnabled?: () => boolean;
   getStoryRadarResult?: () => StoryRadarScanResult | null;
   onScanStoryRadar?: () => Promise<StoryRadarScanResult | null>;
-  onUpdateStoryRadarBaseline?: () => StoryRadarScanResult | null;
-  exportStoryRadarJson?: () => string | null;
   formatStoryRadarSummary?: () => string | null;
   getBilingualModeLabel?: () => string;
   getMtSummaryLabel?: () => string;
   getUntranslatedVoicesCsv?: () => { count: number; csv: string | null };
   onConfigureAssetGateway?: () => void;
-  onPushCurrentStoryToGateway?: () => Promise<void>;
-  onSyncOfficialCardsToGateway?: () => Promise<void>;
-  onSyncRadarStoriesToGateway?: () => Promise<void>;
+  onOneClickDirectCollect?: () => Promise<void>;
 }
 
 function pickLocalCsvFile(): Promise<string | null> {
@@ -531,19 +527,13 @@ export class DiagnosticsPanel {
           </button>
           <div class="muted" style="margin:-2px 0 8px;padding:0 2px">${radarStatusLine}</div>
           <div class="tool-grid">
-            <button type="button" class="tool-btn" id="btn-radar-scan">立即扫描游戏新剧情</button>
-            <button type="button" class="tool-btn" id="btn-radar-export">导出雷达清单 JSON</button>
-            <button type="button" class="tool-btn" id="btn-radar-baseline">更新雷达基线</button>
             <button type="button" class="tool-btn" id="btn-export-story">导出当前剧情原文 CSV</button>
             <button type="button" class="tool-btn" id="btn-import-preview">导入本地剧情 CSV 预览</button>
-            <button type="button" class="tool-btn" id="btn-export-untrans">导出未翻剧情清单</button>
-            <button type="button" class="tool-btn" id="btn-export-voices">导出未翻语音 CSV (${voiceInfo.count})</button>
-            <button type="button" class="tool-btn" id="btn-custom-source">设置自定义数据源 URL</button>
+            <button type="button" class="tool-btn" id="btn-radar-scan">扫描游戏新剧情</button>
+            <button type="button" class="tool-btn" id="btn-custom-source">设置自定义数据源</button>
             <button type="button" class="tool-btn" id="btn-clear">清空本地翻译缓存</button>
             <button type="button" class="tool-btn" id="btn-gateway-cfg">配置自有资源网关</button>
-            <button type="button" class="tool-btn" id="btn-gateway-story">推送当前剧情到自有源</button>
-            <button type="button" class="tool-btn" id="btn-gateway-cards">官服直采最新卡图+剧情</button>
-            <button type="button" class="tool-btn" id="btn-gateway-radar-stories">直采雷达新剧情 JSON</button>
+            <button type="button" class="tool-btn" id="btn-one-click-collect" style="grid-column:1 / -1;border-color:rgba(56,189,248,.45);background:rgba(14,165,233,.16);color:#e0f2fe;font-weight:600">一键直采（新卡图 + 剧情 JSON + 目录）</button>
           </div>
         </details>
 
@@ -624,28 +614,6 @@ export class DiagnosticsPanel {
       );
       this.render();
     });
-    this.shadow.getElementById('btn-radar-export')?.addEventListener('click', () => {
-      const json = this.actions?.exportStoryRadarJson?.();
-      if (!json) {
-        showToast('请先点击「立即扫描游戏新剧情」后再导出', { variant: 'warn' });
-        return;
-      }
-      triggerTextDownload(
-        `sczh-story-radar-${Date.now()}.json`,
-        json,
-        'application/json;charset=utf-8',
-      );
-      showToast('已导出新剧情雷达清单 JSON', { variant: 'info' });
-    });
-    this.shadow.getElementById('btn-radar-baseline')?.addEventListener('click', () => {
-      const updated = this.actions?.onUpdateStoryRadarBaseline?.();
-      if (!updated) {
-        showToast('请先扫描一次后再更新基线', { variant: 'warn' });
-        return;
-      }
-      showToast(`已将当前 ${updated.totalGameStories} 话设为最新雷达基线`, { variant: 'info' });
-      this.render();
-    });
     this.shadow.getElementById('btn-toggle-enabled')?.addEventListener('click', () => {
       const next = this.actions?.onToggleEnabled?.();
       const label = typeof next === 'boolean' ? (next ? '启用' : '停用') : '已切换';
@@ -671,29 +639,6 @@ export class DiagnosticsPanel {
       }
       showToast(`已载入本地预览（${parsed.infoPath}），重新进入剧情生效`, { variant: 'info' });
     });
-    this.shadow.getElementById('btn-export-untrans')?.addEventListener('click', () => {
-      const bundle = this.actions?.editor?.exportUntranslatedBundle() ?? {};
-      const count = Object.keys(bundle).length;
-      if (count === 0) {
-        showToast('本次会话暂未记录到未翻译剧情', { variant: 'info' });
-        return;
-      }
-      triggerTextDownload(
-        `sczh-untranslated-${Date.now()}.json`,
-        JSON.stringify(bundle, null, 2) + '\n',
-        'application/json;charset=utf-8',
-      );
-      showToast(`已导出 ${count} 篇未翻译剧情原文包`, { variant: 'info' });
-    });
-    this.shadow.getElementById('btn-export-voices')?.addEventListener('click', () => {
-      const latest = this.actions?.getUntranslatedVoicesCsv?.();
-      if (!latest?.csv || latest.count === 0) {
-        showToast('本次会话暂未记录到未翻译主页/培育语音', { variant: 'info' });
-        return;
-      }
-      triggerTextDownload(`sczh-untranslated-voices-${Date.now()}.csv`, latest.csv);
-      showToast(`已导出 ${latest.count} 条未翻译语音 CSV`, { variant: 'info' });
-    });
     this.shadow.getElementById('btn-custom-source')?.addEventListener('click', () => {
       const current = readCustomSource() ?? '';
       const next = prompt(
@@ -714,14 +659,8 @@ export class DiagnosticsPanel {
     this.shadow.getElementById('btn-gateway-cfg')?.addEventListener('click', () => {
       this.actions?.onConfigureAssetGateway?.();
     });
-    this.shadow.getElementById('btn-gateway-story')?.addEventListener('click', () => {
-      void this.actions?.onPushCurrentStoryToGateway?.();
-    });
-    this.shadow.getElementById('btn-gateway-cards')?.addEventListener('click', () => {
-      void this.actions?.onSyncOfficialCardsToGateway?.();
-    });
-    this.shadow.getElementById('btn-gateway-radar-stories')?.addEventListener('click', () => {
-      void this.actions?.onSyncRadarStoriesToGateway?.();
+    this.shadow.getElementById('btn-one-click-collect')?.addEventListener('click', () => {
+      void this.actions?.onOneClickDirectCollect?.();
     });
     this.shadow.getElementById('btn-copy')?.addEventListener('click', () => {
       const text = JSON.stringify(this.store.getSnapshot(), null, 2);

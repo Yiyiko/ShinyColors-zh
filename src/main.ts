@@ -3,7 +3,6 @@ import { BilingualStore } from './core';
 import { DataRepository } from './data';
 import {
   StoryEditorStore,
-  exportRadarReportJson,
   formatRadarSummaryText,
   pushStorySnapshotToGateway,
   readAssetGatewayConfig,
@@ -178,19 +177,6 @@ async function bootstrap(): Promise<void> {
     isStoryRadarEnabled: () => readStoryRadarFlag(),
     getStoryRadarResult: () => lastRadarResult,
     onScanStoryRadar: () => runStoryRadarScan(),
-    onUpdateStoryRadarBaseline: () => {
-      if (!lastRadarResult || lastRadarResult.allPaths.length === 0) return null;
-      const saved = writeStoryRadarBaseline(lastRadarResult.allPaths);
-      lastRadarResult = {
-        ...lastRadarResult,
-        hasBaseline: true,
-        baselineSavedAt: saved.savedAt,
-        newSinceBaseline: [],
-        newByCategory: {},
-      };
-      return lastRadarResult;
-    },
-    exportStoryRadarJson: () => (lastRadarResult ? exportRadarReportJson(lastRadarResult) : null),
     formatStoryRadarSummary: () =>
       lastRadarResult ? formatRadarSummaryText(lastRadarResult) : null,
     getBilingualModeLabel: () => formatBilingualModeLabel(bilingual.getMode()),
@@ -219,73 +205,64 @@ async function bootstrap(): Promise<void> {
         { variant: 'info' },
       );
     },
-    onPushCurrentStoryToGateway: async () => {
-      const snap = editor.getLastStory();
-      if (!snap) {
-        showToast('当前尚未加载任何剧情，进入剧情后再推送', { variant: 'warn' });
+    onOneClickDirectCollect: async () => {
+      const cfg = readAssetGatewayConfig();
+      if (!cfg.token) {
+        showToast('请先点击「配置自有资源网关」填入 ADMIN_TOKEN', { variant: 'warn' });
         return;
       }
-      try {
-        showToast(`正在推送剧情 ${snap.path} 到自有资源网关...`, { variant: 'info' });
-        const res = await pushStorySnapshotToGateway(snap);
-        showToast(`推送成功：${res.path} (${res.bytes} 字节)`, { variant: 'info' });
-      } catch (err) {
-        showToast(`推送失败：${err instanceof Error ? err.message : String(err)}`, {
-          variant: 'warn',
-        });
-      }
-    },
-    onSyncOfficialCardsToGateway: async () => {
       const assetMap = ensureAssetMap();
       if (!assetMap || !capturedRequireFn) {
-        showToast('游戏资源解析模块尚未就绪，请进入游戏主页后再采集', { variant: 'warn' });
+        showToast('游戏资源模块尚未就绪，请进入游戏主页后再点一键直采', { variant: 'warn' });
         return;
       }
       try {
-        showToast('正在从官服直采最新卡图、剧情原文 JSON 与目录...', { variant: 'info' });
-        const res = await syncRecentOfficialCardsToGateway({
+        showToast('一键直采启动：正在拉取最新卡图、解密剧情 JSON 并更新目录...', {
+          variant: 'info',
+        });
+
+        let curUploaded = 0;
+        const snap = editor.getLastStory();
+        if (snap) {
+          try {
+            await pushStorySnapshotToGateway(snap, cfg);
+            curUploaded = 1;
+          } catch {
+            // Non-fatal; proceed to cards & radar stories
+          }
+        }
+
+        const cardRes = await syncRecentOfficialCardsToGateway({
           assetMap,
           requireFn: capturedRequireFn as never,
           rawScenarioLoad: rawScenarioLoadFn,
+          cfg,
         });
-        showToast(
-          `官服直采完成：查 ${res.checkedCards} 卡｜卡图 +${res.uploadedImages}（跳过 ${res.skippedImages}）｜剧情 +${res.uploadedStories}（跳过 ${res.skippedStories}）｜目录 ${res.upsertedCatalogEntries}`,
-          { variant: 'info' },
-        );
-      } catch (err) {
-        showToast(`官服直采失败：${err instanceof Error ? err.message : String(err)}`, {
-          variant: 'warn',
-        });
-      }
-    },
-    onSyncRadarStoriesToGateway: async () => {
-      try {
+
+        let radarUploaded = 0;
         const radar = lastRadarResult ?? (await runStoryRadarScan());
-        if (!radar) {
-          showToast('请先进入游戏主页待资源清单就绪后再直采', { variant: 'warn' });
-          return;
+        if (radar && rawScenarioLoadFn) {
+          const candidates = (
+            radar.newSinceBaseline.length > 0 ? radar.newSinceBaseline : radar.uncoveredStories
+          ).map((x) => x.path);
+          if (candidates.length > 0) {
+            const radarRes = await syncOfficialStoriesToGateway({
+              paths: candidates,
+              rawScenarioLoad: rawScenarioLoadFn,
+              cfg,
+              limit: 25,
+            });
+            radarUploaded = radarRes.uploaded;
+          }
         }
-        const candidates = (
-          radar.newSinceBaseline.length > 0 ? radar.newSinceBaseline : radar.uncoveredStories
-        ).map((x) => x.path);
-        if (candidates.length === 0) {
-          showToast('当前雷达没有待采集的新剧情或未覆盖剧情', { variant: 'info' });
-          return;
-        }
-        showToast(`正在直采雷达发现的剧情 JSON（最多 25 话 / 共 ${candidates.length} 候选）...`, {
-          variant: 'info',
-        });
-        const res = await syncOfficialStoriesToGateway({
-          paths: candidates,
-          rawScenarioLoad: rawScenarioLoadFn,
-          limit: 25,
-        });
+
+        const totalStories = curUploaded + cardRes.uploadedStories + radarUploaded;
         showToast(
-          `雷达新剧情直采完成：检查 ${res.checked} 话，新传 ${res.uploaded} 话，已在 R2 跳过 ${res.skipped} 话${res.failed > 0 ? `，失败 ${res.failed}` : ''}`,
+          `一键直采完成：卡图 +${cardRes.uploadedImages}｜剧情 +${totalStories}｜目录 +${cardRes.upsertedCatalogEntries}（已有项已自动跳过）`,
           { variant: 'info' },
         );
       } catch (err) {
-        showToast(`雷达新剧情直采失败：${err instanceof Error ? err.message : String(err)}`, {
+        showToast(`一键直采失败：${err instanceof Error ? err.message : String(err)}`, {
           variant: 'warn',
         });
       }
