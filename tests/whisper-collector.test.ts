@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   discoverWhisperAssetsFromUrls,
+  extractCardMetaFromStatusMax,
   extractWhisperMetaFromStatusMax,
   guessAudioContentType,
   isLikelyAudioBuffer,
@@ -88,5 +89,50 @@ describe('whisper voice asset discovery', () => {
       voiceHash: '999888777666',
       title: 'トラック1',
     });
+  });
+
+  it('extracts cardHash, official card name, and story events from P/S statusMax responses', () => {
+    const pMeta = extractCardMetaFromStatusMax(
+      {
+        body: {
+          idol: {
+            id: '1040010290',
+            name: '【テスト】櫻木真乃',
+            hash: 'a1b2c3d4e5f6',
+            produceIdolEvents: [{ id: '200102901', title: 'はじまり' }],
+            produceAfterEvents: [{ id: '200102911', title: 'True End' }],
+          },
+        },
+      },
+      true,
+      '1040010290',
+    );
+    expect(pMeta).toEqual({
+      cardId: '1040010290',
+      isProduce: true,
+      cardHash: 'a1b2c3d4e5f6',
+      cardName: '【テスト】櫻木真乃',
+      events: [
+        { eventId: '200102901', title: 'はじまり' },
+        { eventId: '200102911', title: 'True End' },
+      ],
+    });
+
+    const sMeta = extractCardMetaFromStatusMax(
+      {
+        body: {
+          supportIdol: {
+            id: '2040120190',
+            name: '【歩幅をそろえて】杜野 凛世',
+            hash: 'ff00ee11',
+            produceSupportIdolEvents: [{ id: '301201901', title: '一歩' }],
+          },
+        },
+      },
+      false,
+      '2040120190',
+    );
+    expect(sMeta?.cardHash).toBe('ff00ee11');
+    expect(sMeta?.events).toHaveLength(1);
   });
 });

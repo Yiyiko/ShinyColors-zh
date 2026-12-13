@@ -111,6 +111,14 @@ export interface WhisperVoiceApiTrackMeta {
   title: string;
 }
 
+export interface OfficialStatusMaxCardMeta {
+  cardId: string;
+  isProduce: boolean;
+  cardHash: string;
+  cardName: string;
+  events: Array<{ eventId: string; title: string }>;
+}
+
 interface PrimEnvLike {
   ASSET_ROOT?: string;
   ENABLE_CRYPTO?: boolean;
@@ -560,6 +568,142 @@ export function discoverWhisperAssetsInAssetMap(
   return discoverWhisperAssetsFromUrls(urls, filterSupportIdolId);
 }
 
+export function extractCardMetaFromStatusMax(
+  response: unknown,
+  isProduce: boolean,
+  cardId: string,
+): OfficialStatusMaxCardMeta | null {
+  if (!response || typeof response !== 'object') return null;
+  const rec = response as Record<string, unknown>;
+  const body = (rec.body && typeof rec.body === 'object' ? rec.body : rec) as Record<string, unknown>;
+  const card = (
+    isProduce
+      ? body.idol && typeof body.idol === 'object'
+        ? body.idol
+        : body
+      : body.supportIdol && typeof body.supportIdol === 'object'
+        ? body.supportIdol
+        : body
+  ) as Record<string, unknown>;
+
+  const cardHash = String(card.hash ?? '').trim();
+  const cardName = String(card.name ?? '').trim();
+  const fields = isProduce
+    ? ['produceIdolEvents', 'produceAfterEvents']
+    : ['produceSupportIdolEvents'];
+
+  const events: Array<{ eventId: string; title: string }> = [];
+  const seen = new Set<string>();
+  for (const field of fields) {
+    const arr = card[field];
+    if (!Array.isArray(arr)) continue;
+    for (const ev of arr) {
+      if (!ev || typeof ev !== 'object') continue;
+      const evRec = ev as Record<string, unknown>;
+      const eventId = String(evRec.id ?? evRec.eventId ?? '').trim();
+      if (!/^\d{6,12}$/.test(eventId) || seen.has(eventId)) continue;
+      seen.add(eventId);
+      events.push({
+        eventId,
+        title: String(evRec.title ?? evRec.name ?? '').trim(),
+      });
+    }
+  }
+
+  if (!cardHash && !cardName && events.length === 0) return null;
+  return { cardId, isProduce, cardHash, cardName, events };
+}
+
+async function fetchCardMetaFromStatusMax(
+  apiClient: ApiClientLike | null | undefined,
+  isProduce: boolean,
+  cardId: string,
+): Promise<OfficialStatusMaxCardMeta | null> {
+  if (!apiClient || typeof apiClient.get !== 'function') return null;
+  try {
+    const endpoint = isProduce ? 'userIdols/statusMax' : 'userSupportIdols/statusMax';
+    const query = isProduce ? { idolId: cardId } : { supportIdolId: cardId };
+    const resp = await callWithTimeout(apiClient.get(endpoint, query), 10_000);
+    return extractCardMetaFromStatusMax(resp, isProduce, cardId);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithRetryAfter(
+  win: Window,
+  url: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+  onLog?: (level: CollectLogLevel, text: string) => void,
+): Promise<Response> {
+  const resp = await fetchWithTimeout(win, url, timeoutMs, signal);
+  if (resp.status !== 429 || signal?.aborted) return resp;
+  const retryHeader = resp.headers.get('Retry-After');
+  let delayMs = 3_000;
+  if (retryHeader) {
+    const secs = Number(retryHeader);
+    if (Number.isFinite(secs) && secs > 0) {
+      delayMs = Math.min(15_000, Math.max(1_000, secs * 1000));
+    }
+  }
+  onLog?.('warn', `官服触发 HTTP 429 限流，退避 ${Math.round(delayMs / 1000)}s 后重试一次...`);
+  await sleepMs(delayMs);
+  if (signal?.aborted) throw new Error('Aborted');
+  return fetchWithTimeout(win, url, timeoutMs, signal);
+}
+
+async function convertWebpToPngIfNeeded(
+  win: Window,
+  buf: ArrayBuffer,
+  contentType: string,
+): Promise<{ buf: ArrayBuffer; contentType: string }> {
+  const view = new Uint8Array(buf, 0, Math.min(buf.byteLength, 12));
+  const isPng =
+    view.length >= 8 &&
+    view[0] === 0x89 &&
+    view[1] === 0x50 &&
+    view[2] === 0x4e &&
+    view[3] === 0x47;
+  if (isPng) return { buf, contentType: 'image/png' };
+
+  const isWebp =
+    contentType.includes('webp') ||
+    (view.length >= 12 &&
+      view[0] === 0x52 &&
+      view[1] === 0x49 &&
+      view[2] === 0x46 &&
+      view[3] === 0x46 &&
+      view[8] === 0x57 &&
+      view[9] === 0x45 &&
+      view[10] === 0x42 &&
+      view[11] === 0x50);
+  if (!isWebp || typeof win.createImageBitmap !== 'function' || typeof document === 'undefined') {
+    return { buf, contentType: contentType.startsWith('image/') ? contentType : 'image/png' };
+  }
+  try {
+    const blob = new Blob([buf], { type: 'image/webp' });
+    const bmp = await win.createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bmp.width;
+    canvas.height = bmp.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bmp.close();
+      return { buf, contentType: 'image/webp' };
+    }
+    ctx.drawImage(bmp, 0, 0);
+    bmp.close();
+    const pngBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png'),
+    );
+    if (!pngBlob) return { buf, contentType: 'image/webp' };
+    return { buf: await pngBlob.arrayBuffer(), contentType: 'image/png' };
+  } catch {
+    return { buf, contentType: 'image/webp' };
+  }
+}
+
 export function extractWhisperMetaFromStatusMax(
   response: unknown,
   supportIdolId: string,
@@ -888,7 +1032,7 @@ export async function syncWhisperVoicesToGateway(opts: {
       for (const officialUrl of urlCandidates) {
         if (opts.signal?.aborted) break;
         try {
-          const resp = await fetchWithTimeout(win, officialUrl, 60_000, opts.signal);
+          const resp = await fetchWithRetryAfter(win, officialUrl, 60_000, opts.signal, opts.onLog);
           if (!resp.ok) {
             lastErr = `官服 HTTP ${resp.status}`;
             continue;
@@ -1266,24 +1410,38 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     const isProduce = rawType.startsWith('P_');
     const isSupport = rawType.startsWith('S_');
     const enzaId = String(card.enzaId || '').trim();
-    const cardHash = String(card.cardHash || '').trim();
+    let cardHash = String(card.cardHash || '').trim();
     if ((!isProduce && !isSupport) || !/^\d{6,12}$/.test(enzaId)) continue;
 
     summary.checkedCards += 1;
-    const label = card.cardName || enzaId;
+    let statusMaxMeta: OfficialStatusMaxCardMeta | null = null;
+    if (!cardHash && opts.apiClient) {
+      statusMaxMeta = await fetchCardMetaFromStatusMax(opts.apiClient, isProduce, enzaId);
+      if (statusMaxMeta?.cardHash) {
+        cardHash = statusMaxMeta.cardHash;
+        opts.onLog?.('info', `通过官服 statusMax 补齐 ${enzaId} 的 cardHash`);
+      }
+    }
+
+    const label = statusMaxMeta?.cardName || card.cardName || enzaId;
     opts.onProgress?.(`直采新卡 (${summary.checkedCards}/${cards.length}) ${label}`, summary.checkedCards, cards.length);
     opts.onLog?.('info', `[${summary.checkedCards}/${cards.length}] 检查 ${rawType} ${label} (${enzaId})`);
 
     const artRelPaths = isProduce
       ? [
+          `images/content/idols/icon/${enzaId}.png`,
           `images/content/idols/card/${enzaId}.jpg`,
           `images/content/idols/fes_card/${enzaId}.jpg`,
         ]
-      : [`images/content/support_idols/card/${enzaId}.jpg`];
+      : [
+          `images/content/support_idols/icon/${enzaId}.png`,
+          `images/content/support_idols/card/${enzaId}.jpg`,
+        ];
 
     let cardHadErr = false;
     for (const relPath of artRelPaths) {
       if (opts.signal?.aborted) break;
+      const isIcon = relPath.includes('/icon/');
       if (await existsInGatewayR2(cfg.url, relPath, opts.signal)) {
         summary.skippedImages += 1;
         opts.onLog?.('skip', `卡图 ${relPath} 已在 R2`);
@@ -1294,39 +1452,92 @@ export async function syncRecentOfficialCardsToGateway(opts: {
         opts.onLog?.('warn', `卡图 ${relPath} 缺少 cardHash，跳过`);
         continue;
       }
-      const officialUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, relPath, cardHash);
-      if (!officialUrl) {
-        opts.onLog?.('warn', `卡图 ${relPath} 加密地址未就绪`);
-        continue;
+
+      const candidatePaths = isIcon ? [relPath, relPath.replace(/\.png$/i, '.webp')] : [relPath];
+      const t0 = Date.now();
+      let uploaded = false;
+      let lastStatus = 0;
+
+      for (const candPath of candidatePaths) {
+        if (opts.signal?.aborted) break;
+        const officialUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, candPath, cardHash);
+        if (!officialUrl) continue;
+        try {
+          const resp = await fetchWithRetryAfter(win, officialUrl, 12_000, opts.signal, opts.onLog);
+          lastStatus = resp.status;
+          if (!resp.ok) continue;
+          const ct = (resp.headers.get('Content-Type') || (isIcon ? 'image/png' : 'image/jpeg')).toLowerCase();
+          if (ct.includes('text/html')) continue;
+          const rawBuf = await resp.arrayBuffer();
+          if (rawBuf.byteLength < (isIcon ? 64 : 512)) continue;
+          const finalPayload = isIcon
+            ? await convertWebpToPngIfNeeded(win, rawBuf, ct)
+            : { buf: rawBuf, contentType: ct.startsWith('image/') ? ct : 'image/jpeg' };
+          await uploadBinaryToGateway(
+            cfg,
+            relPath,
+            finalPayload.buf,
+            finalPayload.contentType,
+            opts.signal,
+          );
+          summary.uploadedImages += 1;
+          opts.onLog?.(
+            'ok',
+            `已上传${isIcon ? '图标' : '卡图'} ${relPath} (${Math.round(finalPayload.buf.byteLength / 1024)} KB, ${Date.now() - t0}ms)`,
+          );
+          opts.onSummaryChange?.({ ...summary });
+          uploaded = true;
+          break;
+        } catch (err) {
+          cardHadErr = true;
+          opts.onLog?.('err', `卡图 ${relPath} 失败：${err instanceof Error ? err.message : String(err)}`);
+          break;
+        }
       }
 
-      const t0 = Date.now();
-      try {
-        const resp = await fetchWithTimeout(win, officialUrl, 8_000, opts.signal);
-        if (!resp.ok) {
-          opts.onLog?.('warn', `卡图 ${relPath} 官服 HTTP ${resp.status}`);
-          continue;
+      if (!uploaded && !cardHadErr && lastStatus > 0) {
+        opts.onLog?.('warn', `卡图 ${relPath} 官服 HTTP ${lastStatus}`);
+      }
+    }
+
+    // For Produce cards, also collect dynamic card intro MP4 (`movies/idols/card/<id>.mp4`) if missing in R2
+    if (!opts.signal?.aborted && isProduce && cardHash) {
+      const movieRel = `movies/idols/card/${enzaId}.mp4`;
+      if (await existsInGatewayR2(cfg.url, movieRel, opts.signal)) {
+        summary.skippedImages += 1;
+        opts.onLog?.('skip', `动态卡面 ${movieRel} 已在 R2`);
+      } else {
+        const movieUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, movieRel, cardHash);
+        if (movieUrl) {
+          const t0 = Date.now();
+          try {
+            const resp = await fetchWithRetryAfter(win, movieUrl, 60_000, opts.signal, opts.onLog);
+            if (resp.ok) {
+              const ct = (resp.headers.get('Content-Type') || 'video/mp4').toLowerCase();
+              if (!ct.includes('text/html')) {
+                const buf = await resp.arrayBuffer();
+                if (isLikelyAudioBuffer(buf)) {
+                  await uploadBinaryToGateway(
+                    cfg,
+                    movieRel,
+                    buf,
+                    ct.startsWith('video/') ? ct : 'video/mp4',
+                    opts.signal,
+                    90_000,
+                  );
+                  summary.uploadedImages += 1;
+                  opts.onLog?.(
+                    'ok',
+                    `已上传动态卡面 ${movieRel} (${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB, ${Date.now() - t0}ms)`,
+                  );
+                  opts.onSummaryChange?.({ ...summary });
+                }
+              }
+            }
+          } catch (err) {
+            opts.onLog?.('warn', `动态卡面 ${movieRel} 跳过：${err instanceof Error ? err.message : String(err)}`);
+          }
         }
-        const ct = (resp.headers.get('Content-Type') || 'image/jpeg').toLowerCase();
-        if (ct.includes('text/html')) {
-          opts.onLog?.('warn', `卡图 ${relPath} 返回 HTML，已忽略`);
-          continue;
-        }
-        const buf = await resp.arrayBuffer();
-        if (buf.byteLength < 512) continue;
-        await uploadBinaryToGateway(
-          cfg,
-          relPath,
-          buf,
-          ct.startsWith('image/') ? ct : 'image/jpeg',
-          opts.signal,
-        );
-        summary.uploadedImages += 1;
-        opts.onLog?.('ok', `已上传卡图 ${relPath} (${Math.round(buf.byteLength / 1024)} KB, ${Date.now() - t0}ms)`);
-        opts.onSummaryChange?.({ ...summary });
-      } catch (err) {
-        cardHadErr = true;
-        opts.onLog?.('err', `卡图 ${relPath} 失败：${err instanceof Error ? err.message : String(err)}`);
       }
     }
 
