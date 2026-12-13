@@ -16,6 +16,7 @@ import {
   toggleStoryRadarFlag,
   writeAssetGatewayConfig,
   writeStoryRadarBaseline,
+  type ApiClientLike,
   type RawScenarioLoader,
   type ScenarioModuleLike,
   type StoryRadarScanResult,
@@ -98,6 +99,7 @@ async function bootstrap(): Promise<void> {
   let capturedAppBundle: string | null = null;
   let capturedExtraHints: Record<string, readonly number[]> | undefined;
   let cachedAssetMap: { getUrls?: () => unknown[]; getQueryString?: (urlOrPath: string) => string } | null = null;
+  let cachedApiClient: ApiClientLike | null = null;
   let rawScenarioLoadFn: RawScenarioLoader | null = null;
   let rawScenarioModule: ScenarioModuleLike | null = null;
   let directCollectBusy = false;
@@ -120,6 +122,22 @@ async function bootstrap(): Promise<void> {
       }
     }
     return cachedAssetMap;
+  };
+
+  const ensureApiClient = (): ApiClientLike | null => {
+    if (!capturedRequireFn) return cachedApiClient;
+    if (!cachedApiClient) {
+      const located = locateAllModules(capturedRequireFn as never, {
+        appBundle: capturedAppBundle,
+        extraHints: capturedExtraHints,
+        names: ['API_CLIENT'],
+      });
+      const val = located.API_CLIENT?.value as ApiClientLike | null;
+      if (val && typeof val.get === 'function') {
+        cachedApiClient = val;
+      }
+    }
+    return cachedApiClient;
   };
 
   const runStoryRadarScan = async (): Promise<StoryRadarScanResult | null> => {
@@ -280,6 +298,7 @@ async function bootstrap(): Promise<void> {
             supportIdolIds: [cleanId],
             assetMap: activeMap,
             requireFn: capturedRequireFn as never,
+            apiClient: ensureApiClient(),
             cfg: activeCfg,
             signal: wSignal,
             onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
@@ -384,6 +403,7 @@ async function bootstrap(): Promise<void> {
         const cardRes = await syncRecentOfficialCardsToGateway({
           assetMap,
           requireFn: capturedRequireFn as never,
+          apiClient: ensureApiClient(),
           rawScenarioLoad: rawScenarioLoadFn,
           scenarioModule: rawScenarioModule,
           cfg,

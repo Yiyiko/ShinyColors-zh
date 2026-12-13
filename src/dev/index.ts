@@ -4,6 +4,7 @@ export {
   DEFAULT_ASSET_GATEWAY_URL,
   discoverWhisperAssetsFromUrls,
   discoverWhisperAssetsInAssetMap,
+  extractWhisperMetaFromStatusMax,
   guessAudioContentType,
   isLikelyAudioBuffer,
   pushStorySnapshotToGateway,
@@ -12,6 +13,7 @@ export {
   syncRecentOfficialCardsToGateway,
   syncWhisperVoicesToGateway,
   writeAssetGatewayConfig,
+  type ApiClientLike,
   type AssetGatewayConfig,
   type OfficialCardSyncSummary,
   type OfficialStoryBatchSummary,
@@ -20,6 +22,7 @@ export {
   type WhisperDiscoveryResult,
   type WhisperSyncSummary,
   type WhisperTrackAsset,
+  type WhisperVoiceApiTrackMeta,
 } from './asset-collector';
 export {
   StoryEditorStore,

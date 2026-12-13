@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   discoverWhisperAssetsFromUrls,
+  extractWhisperMetaFromStatusMax,
   guessAudioContentType,
   isLikelyAudioBuffer,
 } from '../src/dev/asset-collector';
@@ -49,5 +50,43 @@ describe('whisper voice asset discovery', () => {
     expect(isLikelyAudioBuffer(jsonBuf)).toBe(false);
     expect(isLikelyAudioBuffer(tinyBuf)).toBe(false);
     expect(isLikelyAudioBuffer(validM4a.buffer)).toBe(true);
+  });
+
+  it('extracts per-track voiceHash and Japanese titles from userSupportIdols/statusMax response', () => {
+    const resp = {
+      body: {
+        supportIdol: {
+          id: '2040240160',
+          idolWhisperVoices: [
+            {
+              id: '204024016000',
+              idolId: '2040240160',
+              title: 'プロローグ',
+              voiceHash: 'abc123def456',
+            },
+            {
+              id: 204024016001,
+              idolId: '2040240160',
+              name: 'トラック1',
+              voiceHash: '999888777666',
+            },
+          ],
+        },
+      },
+    };
+    const meta = extractWhisperMetaFromStatusMax(resp, '2040240160');
+    expect(meta.size).toBe(2);
+    expect(meta.get('204024016000.m4a')).toEqual({
+      id: '204024016000',
+      filename: '204024016000.m4a',
+      voiceHash: 'abc123def456',
+      title: 'プロローグ',
+    });
+    expect(meta.get('204024016001.m4a')).toEqual({
+      id: '204024016001',
+      filename: '204024016001.m4a',
+      voiceHash: '999888777666',
+      title: 'トラック1',
+    });
   });
 });

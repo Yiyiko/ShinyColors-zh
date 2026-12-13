@@ -100,6 +100,17 @@ export interface ScenarioModuleLike {
   decryptResource?: (data: unknown) => unknown;
 }
 
+export interface ApiClientLike {
+  get?: (path: string, query?: Record<string, unknown>, headers?: Record<string, unknown>) => Promise<unknown>;
+}
+
+export interface WhisperVoiceApiTrackMeta {
+  id: string;
+  filename: string;
+  voiceHash: string;
+  title: string;
+}
+
 interface PrimEnvLike {
   ASSET_ROOT?: string;
   ENABLE_CRYPTO?: boolean;
@@ -365,11 +376,15 @@ async function existsInGatewayR2(
   try {
     const res = await gmRequest({
       method: 'HEAD',
-      url: `${gatewayUrl}/assets/${encoded}`,
+      url: `${gatewayUrl}/assets/${encoded}?_=${Date.now()}`,
+      headers: {
+        'Cache-Control': 'no-cache',
+      },
       timeout: 8_000,
       signal,
     });
-    return res.status === 200 && extractHeader(res.responseHeaders, 'x-asset-source') === 'r2-hit';
+    const src = extractHeader(res.responseHeaders, 'x-asset-source').toLowerCase();
+    return res.status === 200 && (src === 'r2-hit' || src === 'fallback-archived');
   } catch {
     return false;
   }
@@ -545,15 +560,98 @@ export function discoverWhisperAssetsInAssetMap(
   return discoverWhisperAssetsFromUrls(urls, filterSupportIdolId);
 }
 
+export function extractWhisperMetaFromStatusMax(
+  response: unknown,
+  supportIdolId: string,
+): Map<string, WhisperVoiceApiTrackMeta> {
+  const map = new Map<string, WhisperVoiceApiTrackMeta>();
+  if (!response || typeof response !== 'object') return map;
+  const rec = response as Record<string, unknown>;
+  const body = (rec.body && typeof rec.body === 'object' ? rec.body : rec) as Record<string, unknown>;
+  const supportIdol = (
+    body.supportIdol && typeof body.supportIdol === 'object' ? body.supportIdol : body
+  ) as Record<string, unknown>;
+
+  const rawList = Array.isArray(supportIdol.idolWhisperVoices)
+    ? supportIdol.idolWhisperVoices
+    : Array.isArray(body.idolWhisperVoices)
+      ? body.idolWhisperVoices
+      : [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const it = item as Record<string, unknown>;
+    const rawId = String(it.id ?? '').trim();
+    if (!rawId) continue;
+    const paddedId = /^\d+$/.test(rawId) ? rawId.padStart(12, '0') : rawId;
+    const filename = `${paddedId}.m4a`;
+    const voiceHash = String(it.voiceHash ?? '').trim();
+    const title = String(it.title ?? it.name ?? '').trim();
+    if (it.idolId && String(it.idolId).trim() && String(it.idolId).trim() !== supportIdolId) {
+      continue;
+    }
+    map.set(filename.toLowerCase(), {
+      id: paddedId,
+      filename,
+      voiceHash,
+      title,
+    });
+  }
+  return map;
+}
+
+async function fetchWhisperMetaFromGameApi(
+  apiClient: ApiClientLike | null | undefined,
+  supportIdolId: string,
+): Promise<Map<string, WhisperVoiceApiTrackMeta>> {
+  if (!apiClient || typeof apiClient.get !== 'function') return new Map();
+  try {
+    const resp = await callWithTimeout(
+      apiClient.get('userSupportIdols/statusMax', { supportIdolId }),
+      10_000,
+    );
+    return extractWhisperMetaFromStatusMax(resp, supportIdolId);
+  } catch {
+    return new Map();
+  }
+}
+
+async function upsertWhisperTitlesToGateway(
+  cfg: AssetGatewayConfig,
+  supportIdolId: string,
+  titles: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (Object.keys(titles).length === 0) return false;
+  try {
+    const res = await gmRequest({
+      method: 'PUT',
+      url: `${cfg.url}/api/whisper/${encodeURIComponent(supportIdolId)}/meta`,
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/json',
+      },
+      data: JSON.stringify({ titles }),
+      timeout: 12_000,
+      signal,
+    });
+    return res.status >= 200 && res.status < 300;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Pulls S-card whisper audio files (`sounds/voice/whisper/<supportIdolId>/*.m4a`) directly
- * using the live browser `_enza_session` cookie and uploads missing tracks to R2.
+ * using the live browser `_enza_session` cookie + official `userSupportIdols/statusMax` voiceHash
+ * and uploads missing tracks (plus official track titles) to R2.
  */
 export async function syncWhisperVoicesToGateway(opts: {
   supportIdolIds?: readonly string[];
   cardHashes?: ReadonlyMap<string, string>;
   assetMap: AssetMapLike | null;
   requireFn: WebpackRequire | null;
+  apiClient?: ApiClientLike | null;
   cfg?: AssetGatewayConfig;
   force?: boolean;
   signal?: AbortSignal;
@@ -583,7 +681,7 @@ export async function syncWhisperVoicesToGateway(opts: {
     missingCards: [],
   };
 
-  const totalPlannedTracks = targetIds.reduce(
+  let totalPlannedTracks = targetIds.reduce(
     (acc, id) => acc + (discovery.byCard.get(id)?.length ?? 0),
     0,
   );
@@ -592,7 +690,34 @@ export async function syncWhisperVoicesToGateway(opts: {
   for (const supportIdolId of targetIds) {
     if (opts.signal?.aborted) break;
     summary.checkedCards += 1;
-    const tracks = discovery.byCard.get(supportIdolId) ?? [];
+
+    // Fetch official per-track voiceHash & titles via game's authenticated API_CLIENT
+    const apiMetaMap = await fetchWhisperMetaFromGameApi(opts.apiClient, supportIdolId);
+    const assetTracks = discovery.byCard.get(supportIdolId) ?? [];
+
+    // Merge ASSET_MAP tracks with API tracks so tracks with voiceHash are always covered
+    const trackByFile = new Map<string, WhisperTrackAsset>();
+    for (const t of assetTracks) {
+      trackByFile.set(t.filename.toLowerCase(), t);
+    }
+    for (const [key, meta] of apiMetaMap.entries()) {
+      if (!trackByFile.has(key)) {
+        const relPath = `sounds/voice/whisper/${supportIdolId}/${meta.filename}`;
+        trackByFile.set(key, {
+          supportIdolId,
+          filename: meta.filename,
+          relPath,
+          rawAssetPath: relPath,
+        });
+      }
+    }
+
+    const tracks = Array.from(trackByFile.values()).sort((a, b) =>
+      a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+    if (tracks.length > assetTracks.length) {
+      totalPlannedTracks += tracks.length - assetTracks.length;
+    }
 
     if (tracks.length === 0) {
       summary.missingCards.push(supportIdolId);
@@ -602,13 +727,22 @@ export async function syncWhisperVoicesToGateway(opts: {
           : '';
       opts.onLog?.(
         'warn',
-        `耳语卡 ${supportIdolId} 在当前游戏资源清单中无 sounds/voice/whisper/${supportIdolId}/ 音轨（清单共含 ${discovery.byCard.size} 张耳语卡）${sampleHint}`,
+        `耳语卡 ${supportIdolId} 未找到可采音轨（清单共含 ${discovery.byCard.size} 张耳语卡）${sampleHint}`,
       );
       opts.onSummaryChange?.({ ...summary });
       continue;
     }
 
-    opts.onLog?.('info', `耳语卡 ${supportIdolId} 发现 ${tracks.length} 条音频，开始核验与直采...`);
+    const hashCount = Array.from(apiMetaMap.values()).filter((m) => m.voiceHash).length;
+    opts.onLog?.(
+      'info',
+      `耳语卡 ${supportIdolId} 发现 ${tracks.length} 条音频（官服 voiceHash 命中 ${hashCount}/${tracks.length}），开始核验与直采...`,
+    );
+
+    const titlesToSave: Record<string, string> = {};
+    for (const meta of apiMetaMap.values()) {
+      if (meta.title) titlesToSave[meta.filename] = meta.title;
+    }
 
     for (const track of tracks) {
       if (opts.signal?.aborted) break;
@@ -626,11 +760,20 @@ export async function syncWhisperVoicesToGateway(opts: {
         continue;
       }
 
+      const trackMeta = apiMetaMap.get(track.filename.toLowerCase());
+      const voiceHash = trackMeta?.voiceHash || '';
       const cardHash = opts.cardHashes?.get(supportIdolId) || '';
       const urlCandidates: string[] = [];
-      const plainUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, track.relPath, '');
-      if (plainUrl) urlCandidates.push(plainUrl);
-      if (cardHash) {
+      if (voiceHash) {
+        const voiceUrl = buildOfficialAssetUrl(
+          opts.assetMap,
+          opts.requireFn,
+          track.relPath,
+          voiceHash,
+        );
+        if (voiceUrl) urlCandidates.push(voiceUrl);
+      }
+      if (cardHash && cardHash !== voiceHash) {
         const hashedUrl = buildOfficialAssetUrl(
           opts.assetMap,
           opts.requireFn,
@@ -639,6 +782,8 @@ export async function syncWhisperVoicesToGateway(opts: {
         );
         if (hashedUrl && !urlCandidates.includes(hashedUrl)) urlCandidates.push(hashedUrl);
       }
+      const plainUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, track.relPath, '');
+      if (plainUrl && !urlCandidates.includes(plainUrl)) urlCandidates.push(plainUrl);
 
       if (urlCandidates.length === 0) {
         summary.failedTracks += 1;
@@ -709,6 +854,17 @@ export async function syncWhisperVoicesToGateway(opts: {
           `上传耳语 ${track.relPath} 失败：${err instanceof Error ? err.message : String(err)}`,
         );
         opts.onSummaryChange?.({ ...summary });
+      }
+    }
+
+    // Upload official Japanese track titles metadata so Studio displays human-friendly track names
+    if (!opts.signal?.aborted && Object.keys(titlesToSave).length > 0) {
+      const metaOk = await upsertWhisperTitlesToGateway(cfg, supportIdolId, titlesToSave, opts.signal);
+      if (metaOk) {
+        opts.onLog?.(
+          'ok',
+          `已同步耳语卡 ${supportIdolId} 的 ${Object.keys(titlesToSave).length} 条官服轨目标题`,
+        );
       }
     }
   }
@@ -963,6 +1119,7 @@ export async function syncOfficialStoriesToGateway(opts: {
 export async function syncRecentOfficialCardsToGateway(opts: {
   assetMap: AssetMapLike | null;
   requireFn: WebpackRequire | null;
+  apiClient?: ApiClientLike | null;
   rawScenarioLoad?: RawScenarioLoader | null;
   scenarioModule?: ScenarioModuleLike | null;
   cfg?: AssetGatewayConfig;
@@ -1163,6 +1320,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
         cardHashes: cardHash ? new Map([[enzaId, cardHash]]) : undefined,
         assetMap: opts.assetMap,
         requireFn: opts.requireFn,
+        apiClient: opts.apiClient,
         cfg,
         signal: opts.signal,
         onLog: opts.onLog,
