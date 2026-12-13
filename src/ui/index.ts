@@ -5,6 +5,13 @@ export {
   type BilingualPanelOptions,
 } from './bilingual-panel';
 export {
+  DirectCollectPanel,
+  type CollectLogLevel,
+  type CollectProgressStats,
+  type DirectCollectPanelCallbacks,
+} from './direct-collect-panel';
+export { attachPanelDrag, type DragHandleOptions } from './drag';
+export {
   DiagnosticsPanel,
   DiagnosticsStore,
   type DiagnosticsPanelActions,

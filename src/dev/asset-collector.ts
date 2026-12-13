@@ -29,6 +29,21 @@ export interface OfficialStoryBatchSummary {
   failed: number;
 }
 
+export type CollectLogLevel = 'info' | 'ok' | 'skip' | 'warn' | 'err';
+
+export interface CollectHooks {
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
+  onStep?: (done: number, total: number, label: string) => void;
+  onStats?: (stats: {
+    uploadedImages: number;
+    uploadedStories: number;
+    upsertedCatalog: number;
+    skipped: number;
+    failed: number;
+  }) => void;
+}
+
 export type RawScenarioLoader = (rawPath: string) => Promise<unknown>;
 
 interface RecentCardItem {
@@ -96,47 +111,115 @@ function gmRequest(details: {
   data?: string | Blob | ArrayBuffer;
   responseType?: 'text' | 'arraybuffer';
   timeout?: number;
+  signal?: AbortSignal;
 }): Promise<{ status: number; responseText: string; response: unknown; responseHeaders: string }> {
+  const timeoutMs = details.timeout ?? 15_000;
   return new Promise((resolve, reject) => {
-    if (typeof GM_xmlhttpRequest === 'function') {
-      GM_xmlhttpRequest({
-        method: details.method,
-        url: details.url,
-        headers: details.headers,
-        data: details.data,
-        responseType: details.responseType,
-        timeout: details.timeout ?? 25_000,
-        onload: (res) =>
-          resolve({
-            status: res.status,
-            responseText: res.responseText ?? '',
-            response: res.response,
-            responseHeaders: res.responseHeaders ?? '',
-          }),
-        onerror: (err) => reject(new Error(String(err || 'GM_xmlhttpRequest error'))),
-        ontimeout: () => reject(new Error('Request timeout')),
-      });
+    if (details.signal?.aborted) {
+      reject(new Error('Aborted'));
       return;
     }
 
+    let settled = false;
+    let gmHandle: { abort?: () => void } | void;
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (hardTimer) {
+        clearTimeout(hardTimer);
+        hardTimer = null;
+      }
+      details.signal?.removeEventListener('abort', onExternalAbort);
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const succeed = (val: {
+      status: number;
+      responseText: string;
+      response: unknown;
+      responseHeaders: string;
+    }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(val);
+    };
+
+    const onExternalAbort = () => {
+      try {
+        gmHandle?.abort?.();
+      } catch {
+        // Ignore abort errors
+      }
+      fail(new Error('Aborted'));
+    };
+
+    details.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    // Hard JS-side timeout guard so Violentmonkey/Firefox can NEVER hang indefinitely
+    hardTimer = setTimeout(() => {
+      try {
+        gmHandle?.abort?.();
+      } catch {
+        // Ignore
+      }
+      fail(new Error(`Request timeout (${timeoutMs}ms)`));
+    }, timeoutMs + 1500);
+
+    if (typeof GM_xmlhttpRequest === 'function') {
+      try {
+        gmHandle = GM_xmlhttpRequest({
+          method: details.method,
+          url: details.url,
+          headers: details.headers,
+          data: details.data,
+          responseType: details.responseType,
+          timeout: timeoutMs,
+          onload: (res) =>
+            succeed({
+              status: res.status,
+              responseText: res.responseText ?? '',
+              response: res.response,
+              responseHeaders: res.responseHeaders ?? '',
+            }),
+          onerror: (err) => fail(new Error(String(err || 'GM_xmlhttpRequest error'))),
+          ontimeout: () => fail(new Error(`GM timeout (${timeoutMs}ms)`)),
+          onabort: () => fail(new Error('GM aborted')),
+        });
+      } catch (err) {
+        fail(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    const controller = new AbortController();
+    const fetchTimer = setTimeout(() => controller.abort(), timeoutMs);
     fetch(details.url, {
       method: details.method,
       headers: details.headers,
       body: details.data as BodyInit | undefined,
+      signal: controller.signal,
     })
       .then(async (resp) => {
         const responseText = details.responseType === 'arraybuffer' ? '' : await resp.text();
         const response = details.responseType === 'arraybuffer' ? await resp.arrayBuffer() : responseText;
         const headerLines: string[] = [];
         resp.headers.forEach((v, k) => headerLines.push(`${k}: ${v}`));
-        resolve({
+        succeed({
           status: resp.status,
           responseText,
           response,
           responseHeaders: headerLines.join('\n'),
         });
       })
-      .catch(reject);
+      .catch((err) => fail(err instanceof Error ? err : new Error(String(err))))
+      .finally(() => clearTimeout(fetchTimer));
   });
 }
 
@@ -246,13 +329,18 @@ function buildOfficialAssetUrl(
   return resolved;
 }
 
-async function existsInGatewayR2(gatewayUrl: string, relPath: string): Promise<boolean> {
+async function existsInGatewayR2(
+  gatewayUrl: string,
+  relPath: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const encoded = relPath.split('/').map(encodeURIComponent).join('/');
   try {
     const res = await gmRequest({
       method: 'HEAD',
       url: `${gatewayUrl}/assets/${encoded}`,
-      timeout: 10_000,
+      timeout: 8_000,
+      signal,
     });
     return res.status === 200 && extractHeader(res.responseHeaders, 'x-asset-source') === 'r2-hit';
   } catch {
@@ -265,8 +353,10 @@ async function uploadBinaryToGateway(
   relPath: string,
   buffer: ArrayBuffer,
   contentType: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   const encoded = relPath.split('/').map(encodeURIComponent).join('/');
+  // Pass raw ArrayBuffer directly (avoids Firefox Violentmonkey Blob structured-clone hangs)
   const res = await gmRequest({
     method: 'PUT',
     url: `${cfg.url}/api/upload/${encoded}`,
@@ -274,8 +364,9 @@ async function uploadBinaryToGateway(
       Authorization: `Bearer ${cfg.token}`,
       'Content-Type': contentType,
     },
-    data: new Blob([buffer], { type: contentType }),
-    timeout: 30_000,
+    data: buffer,
+    timeout: 18_000,
+    signal,
   });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`HTTP ${res.status}: ${res.responseText.slice(0, 140)}`);
@@ -338,9 +429,13 @@ function buildKnownStorySet(assetMap: AssetMapLike | null): Set<string> | null {
 async function fetchWithTimeout(
   win: Window,
   url: string,
-  timeoutMs = 10_000,
+  timeoutMs = 8_000,
+  signal?: AbortSignal,
 ): Promise<Response> {
+  if (signal?.aborted) throw new Error('Aborted');
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await win.fetch(url, {
@@ -350,6 +445,7 @@ async function fetchWithTimeout(
     });
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -376,7 +472,10 @@ async function fetchRawOfficialStoryJson(opts: {
   rawScenarioLoad?: RawScenarioLoader | null;
   scenarioModule?: ScenarioModuleLike | null;
   knownStories?: Set<string> | null;
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
 }): Promise<unknown[] | null> {
+  if (opts.signal?.aborted) return null;
   const clean = opts.logicalPath
     .trim()
     .replace(/^\/+/, '')
@@ -386,18 +485,19 @@ async function fetchRawOfficialStoryJson(opts: {
 
   // Never request paths absent from ASSET_MAP (prevents 404s completely)
   if (opts.knownStories && !opts.knownStories.has(clean.toLowerCase())) {
+    opts.onLog?.('skip', `剧情 ${clean} 不在当前游戏清单，跳过`);
     return null;
   }
 
   const win = getPageWindow();
-  // Step 1: Isolated direct fetch FIRST (never triggers game's fatal _handleError popup!)
   const officialUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, `json/${clean}`, '');
   let verifiedExists = false;
   if (officialUrl) {
     try {
-      const resp = await fetchWithTimeout(win, officialUrl, 10_000);
+      const resp = await fetchWithTimeout(win, officialUrl, 8_000, opts.signal);
       if (!resp.ok) {
-        return null; // 404 / unavailable — abort cleanly without touching SCENARIO module
+        opts.onLog?.('warn', `剧情 ${clean} 官服 HTTP ${resp.status}`);
+        return null;
       }
       verifiedExists = true;
       const text = await resp.text();
@@ -406,26 +506,25 @@ async function fetchRawOfficialStoryJson(opts: {
         const parsed = JSON.parse(trimmed) as unknown;
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
-      // Try module-level decryptResource if exposed directly
       if (typeof opts.scenarioModule?.decryptResource === 'function') {
         try {
           const dec = await callWithTimeout(
             Promise.resolve(opts.scenarioModule.decryptResource(text)),
-            5_000,
+            4_000,
           );
           const parsed = typeof dec === 'string' ? (JSON.parse(dec) as unknown) : dec;
           if (Array.isArray(parsed) && parsed.length > 0) return parsed;
         } catch {
-          // Fall through to muted rawScenarioLoad
+          // Fall through to single muted rawScenarioLoad
         }
       }
-    } catch {
+    } catch (err) {
+      opts.onLog?.('warn', `剧情 ${clean} 预拉取失败：${err instanceof Error ? err.message : String(err)}`);
       return null;
     }
   }
 
-  // Step 2: Only if file is verified HTTP 200 (or direct URL unavailable), call rawScenarioLoad
-  // with _handleError muted and strict 8s timeout so it can NEVER pop the reload modal or hang.
+  // Step 2: Single muted rawScenarioLoad with strict 5s timeout (never 24s multi-retry)
   if (!opts.rawScenarioLoad || (!verifiedExists && officialUrl)) return null;
 
   const mod = opts.scenarioModule;
@@ -434,12 +533,11 @@ async function fetchRawOfficialStoryJson(opts: {
     mod._handleError = () => undefined;
   }
   try {
-    for (const candidate of [`assets/json/${clean}`, `json/${clean}`, clean]) {
-      const res = await callWithTimeout(opts.rawScenarioLoad(candidate), 8_000);
-      if (Array.isArray(res) && res.length > 0) {
-        return res;
-      }
+    const res = await callWithTimeout(opts.rawScenarioLoad(`assets/json/${clean}`), 5_000);
+    if (Array.isArray(res) && res.length > 0) {
+      return res;
     }
+    opts.onLog?.('warn', `剧情 ${clean} 解密超时或返回空`);
     return null;
   } finally {
     if (mod && typeof savedHandleError === 'function') {
@@ -456,16 +554,21 @@ async function uploadStoryJsonIfMissing(opts: {
   rawScenarioLoad?: RawScenarioLoader | null;
   scenarioModule?: ScenarioModuleLike | null;
   knownStories?: Set<string> | null;
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
 }): Promise<'uploaded' | 'skipped' | 'failed'> {
+  if (opts.signal?.aborted) return 'skipped';
   const clean = opts.logicalPath
     .trim()
     .replace(/^\/+/, '')
     .replace(/^assets\/json\//, '')
     .replace(/^json\//, '');
   const relPath = `json/${clean}`;
-  if (await existsInGatewayR2(opts.cfg.url, relPath)) {
+  if (await existsInGatewayR2(opts.cfg.url, relPath, opts.signal)) {
+    opts.onLog?.('skip', `${relPath} 已在 R2，跳过`);
     return 'skipped';
   }
+  const t0 = Date.now();
   const items = await fetchRawOfficialStoryJson({
     logicalPath: clean,
     assetMap: opts.assetMap,
@@ -473,6 +576,8 @@ async function uploadStoryJsonIfMissing(opts: {
     rawScenarioLoad: opts.rawScenarioLoad,
     scenarioModule: opts.scenarioModule,
     knownStories: opts.knownStories,
+    signal: opts.signal,
+    onLog: opts.onLog,
   });
   if (!items || items.length === 0) {
     return 'failed';
@@ -487,14 +592,20 @@ async function uploadStoryJsonIfMissing(opts: {
       'Content-Type': 'application/json; charset=utf-8',
     },
     data: jsonText,
-    timeout: 20_000,
+    timeout: 15_000,
+    signal: opts.signal,
   });
-  return res.status >= 200 && res.status < 300 ? 'uploaded' : 'failed';
+  if (res.status >= 200 && res.status < 300) {
+    opts.onLog?.('ok', `已上传 ${relPath} (${jsonText.length} B, ${Date.now() - t0}ms)`);
+    return 'uploaded';
+  }
+  opts.onLog?.('err', `上传 ${relPath} 失败 (HTTP ${res.status})`);
+  return 'failed';
 }
 
 /**
  * Pulls and decrypts missing official scenario JSONs for a batch of story paths (e.g. from Story Radar)
- * safely (pre-checking ASSET_MAP & direct fetch, muting _handleError, with strict timeouts).
+ * safely with AbortSignal cancellation, per-step logs, and strict timeouts.
  */
 export async function syncOfficialStoriesToGateway(opts: {
   paths: readonly string[];
@@ -504,7 +615,9 @@ export async function syncOfficialStoriesToGateway(opts: {
   scenarioModule?: ScenarioModuleLike | null;
   cfg?: AssetGatewayConfig;
   limit?: number;
-  onProgress?: (msg: string) => void;
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
+  onProgress?: (msg: string, done?: number, total?: number) => void;
 }): Promise<OfficialStoryBatchSummary> {
   const cfg = opts.cfg ?? readAssetGatewayConfig();
   if (!cfg.token) {
@@ -521,8 +634,9 @@ export async function syncOfficialStoriesToGateway(opts: {
   };
 
   for (const storyPath of unique) {
+    if (opts.signal?.aborted) break;
     summary.checked += 1;
-    opts.onProgress?.(`直采雷达剧情 (${summary.checked}/${unique.length})...`);
+    opts.onProgress?.(`直采雷达剧情 (${summary.checked}/${unique.length}) ${storyPath}`, summary.checked, unique.length);
     try {
       const outcome = await uploadStoryJsonIfMissing({
         cfg,
@@ -532,17 +646,20 @@ export async function syncOfficialStoriesToGateway(opts: {
         rawScenarioLoad: opts.rawScenarioLoad,
         scenarioModule: opts.scenarioModule,
         knownStories,
+        signal: opts.signal,
+        onLog: opts.onLog,
       });
       if (outcome === 'uploaded') {
         summary.uploaded += 1;
-        await sleepMs(200);
+        await sleepMs(150);
       } else if (outcome === 'skipped') {
         summary.skipped += 1;
       } else {
         summary.failed += 1;
       }
-    } catch {
+    } catch (err) {
       summary.failed += 1;
+      opts.onLog?.('err', `${storyPath} 异常：${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -551,7 +668,7 @@ export async function syncOfficialStoriesToGateway(opts: {
 
 /**
  * Fetches recent card metadata from api.shinycolors.moe, pulls official card artwork AND raw story JSONs
- * safely without triggering game error modals, uploads missing assets to R2, and registers catalog.
+ * safely with real-time logging, strict timeouts, and AbortSignal cancellation.
  */
 export async function syncRecentOfficialCardsToGateway(opts: {
   assetMap: AssetMapLike | null;
@@ -560,18 +677,23 @@ export async function syncRecentOfficialCardsToGateway(opts: {
   scenarioModule?: ScenarioModuleLike | null;
   cfg?: AssetGatewayConfig;
   limit?: number;
-  onProgress?: (msg: string) => void;
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
+  onProgress?: (msg: string, done?: number, total?: number) => void;
+  onSummaryChange?: (summary: OfficialCardSyncSummary) => void;
 }): Promise<OfficialCardSyncSummary> {
   const cfg = opts.cfg ?? readAssetGatewayConfig();
   if (!cfg.token) {
     throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
   }
 
-  opts.onProgress?.('正在拉取最新卡片清单...');
+  opts.onProgress?.('正在拉取最新卡片清单 (api.shinycolors.moe)...', 0, 1);
+  opts.onLog?.('info', '正在拉取最新卡片列表 (api.shinycolors.moe/info/recentUpdate)...');
   const recentRes = await gmRequest({
     method: 'GET',
     url: `${DATASITE_API_ROOT}/info/recentUpdate`,
     timeout: 12_000,
+    signal: opts.signal,
   });
   if (recentRes.status !== 200) {
     throw new Error(`拉取 shinycolors.moe 最新卡片列表失败 (HTTP ${recentRes.status})`);
@@ -579,6 +701,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
 
   const recentRaw = JSON.parse(recentRes.responseText) as unknown;
   const cards = (Array.isArray(recentRaw) ? recentRaw : []).slice(0, opts.limit ?? 8) as RecentCardItem[];
+  opts.onLog?.('info', `获取到 ${cards.length} 张最近更新卡片，开始逐卡核验...`);
   const knownStories = buildKnownStorySet(opts.assetMap);
 
   const summary: OfficialCardSyncSummary = {
@@ -595,6 +718,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
   const win = getPageWindow();
 
   for (const card of cards) {
+    if (opts.signal?.aborted) break;
     const rawType = String(card.cardType || '');
     const isProduce = rawType.startsWith('P_');
     const isSupport = rawType.startsWith('S_');
@@ -603,7 +727,9 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     if ((!isProduce && !isSupport) || !/^\d{6,12}$/.test(enzaId)) continue;
 
     summary.checkedCards += 1;
-    opts.onProgress?.(`直采新卡 (${summary.checkedCards}/${cards.length}) ${card.cardName || enzaId}...`);
+    const label = card.cardName || enzaId;
+    opts.onProgress?.(`直采新卡 (${summary.checkedCards}/${cards.length}) ${label}`, summary.checkedCards, cards.length);
+    opts.onLog?.('info', `[${summary.checkedCards}/${cards.length}] 检查 ${rawType} ${label} (${enzaId})`);
 
     const artRelPaths = isProduce
       ? [
@@ -614,27 +740,54 @@ export async function syncRecentOfficialCardsToGateway(opts: {
 
     let cardHadErr = false;
     for (const relPath of artRelPaths) {
-      if (await existsInGatewayR2(cfg.url, relPath)) {
+      if (opts.signal?.aborted) break;
+      if (await existsInGatewayR2(cfg.url, relPath, opts.signal)) {
         summary.skippedImages += 1;
+        opts.onLog?.('skip', `卡图 ${relPath} 已在 R2`);
+        opts.onSummaryChange?.({ ...summary });
         continue;
       }
-      if (!cardHash) continue;
+      if (!cardHash) {
+        opts.onLog?.('warn', `卡图 ${relPath} 缺少 cardHash，跳过`);
+        continue;
+      }
       const officialUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, relPath, cardHash);
-      if (!officialUrl) continue;
+      if (!officialUrl) {
+        opts.onLog?.('warn', `卡图 ${relPath} 加密地址未就绪`);
+        continue;
+      }
 
+      const t0 = Date.now();
       try {
-        const resp = await fetchWithTimeout(win, officialUrl, 10_000);
-        if (!resp.ok) continue;
+        const resp = await fetchWithTimeout(win, officialUrl, 8_000, opts.signal);
+        if (!resp.ok) {
+          opts.onLog?.('warn', `卡图 ${relPath} 官服 HTTP ${resp.status}`);
+          continue;
+        }
         const ct = (resp.headers.get('Content-Type') || 'image/jpeg').toLowerCase();
-        if (ct.includes('text/html')) continue;
+        if (ct.includes('text/html')) {
+          opts.onLog?.('warn', `卡图 ${relPath} 返回 HTML，已忽略`);
+          continue;
+        }
         const buf = await resp.arrayBuffer();
         if (buf.byteLength < 512) continue;
-        await uploadBinaryToGateway(cfg, relPath, buf, ct.startsWith('image/') ? ct : 'image/jpeg');
+        await uploadBinaryToGateway(
+          cfg,
+          relPath,
+          buf,
+          ct.startsWith('image/') ? ct : 'image/jpeg',
+          opts.signal,
+        );
         summary.uploadedImages += 1;
-      } catch {
+        opts.onLog?.('ok', `已上传卡图 ${relPath} (${Math.round(buf.byteLength / 1024)} KB, ${Date.now() - t0}ms)`);
+        opts.onSummaryChange?.({ ...summary });
+      } catch (err) {
         cardHadErr = true;
+        opts.onLog?.('err', `卡图 ${relPath} 失败：${err instanceof Error ? err.message : String(err)}`);
       }
     }
+
+    if (opts.signal?.aborted) break;
 
     // Fetch episode links for catalog registration AND safely pull raw decrypted story JSONs
     if (card.cardUuid) {
@@ -645,6 +798,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
           method: 'GET',
           url: `${DATASITE_API_ROOT}/info/${epEndpoint}?cardId=${encodeURIComponent(card.cardUuid)}`,
           timeout: 10_000,
+          signal: opts.signal,
         });
         if (detailRes.status === 200) {
           const detail = JSON.parse(detailRes.responseText) as Record<string, unknown>;
@@ -671,6 +825,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
           });
 
           for (const comm of comms) {
+            if (opts.signal?.aborted) break;
             try {
               const outcome = await uploadStoryJsonIfMissing({
                 cfg,
@@ -680,27 +835,36 @@ export async function syncRecentOfficialCardsToGateway(opts: {
                 rawScenarioLoad: opts.rawScenarioLoad,
                 scenarioModule: opts.scenarioModule,
                 knownStories,
+                signal: opts.signal,
+                onLog: opts.onLog,
               });
               if (outcome === 'uploaded') {
                 summary.uploadedStories += 1;
-                await sleepMs(150);
+                opts.onSummaryChange?.({ ...summary });
+                await sleepMs(120);
               } else if (outcome === 'skipped') {
                 summary.skippedStories += 1;
+                opts.onSummaryChange?.({ ...summary });
               }
-            } catch {
-              // Non-fatal
+            } catch (err) {
+              opts.onLog?.('err', `剧情 ${comm.jsonPath} 异常：${err instanceof Error ? err.message : String(err)}`);
             }
           }
         }
-      } catch {
+      } catch (err) {
         cardHadErr = true;
+        opts.onLog?.('warn', `卡片详情 ${label} 拉取失败：${err instanceof Error ? err.message : String(err)}`);
       }
     }
 
-    if (cardHadErr) summary.failedCards += 1;
+    if (cardHadErr) {
+      summary.failedCards += 1;
+      opts.onSummaryChange?.({ ...summary });
+    }
   }
 
-  if (catalogItems.length > 0) {
+  if (!opts.signal?.aborted && catalogItems.length > 0) {
+    opts.onLog?.('info', `正在向网关登记 ${catalogItems.length} 条新卡目录元数据...`);
     const upsertRes = await gmRequest({
       method: 'POST',
       url: `${cfg.url}/api/catalog/upsert`,
@@ -709,10 +873,15 @@ export async function syncRecentOfficialCardsToGateway(opts: {
         'Content-Type': 'application/json',
       },
       data: JSON.stringify({ items: catalogItems }),
-      timeout: 20_000,
+      timeout: 15_000,
+      signal: opts.signal,
     });
     if (upsertRes.status >= 200 && upsertRes.status < 300) {
       summary.upsertedCatalogEntries = catalogItems.length;
+      opts.onLog?.('ok', `已登记 ${catalogItems.length} 条新卡目录到 R2`);
+      opts.onSummaryChange?.({ ...summary });
+    } else {
+      opts.onLog?.('err', `目录登记失败 (HTTP ${upsertRes.status})`);
     }
   }
 

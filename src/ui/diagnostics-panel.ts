@@ -7,6 +7,7 @@ import {
 } from '../dev';
 import type { LocateResult, ModuleName } from '../locator';
 import { APP_NAME, APP_VERSION } from '../meta';
+import { attachPanelDrag } from './drag';
 import { showToast } from './toast';
 
 export type HookStatus = 'ok' | 'failed' | 'notFound' | 'pending';
@@ -240,6 +241,8 @@ export class DiagnosticsPanel {
   private visible = false;
   private unsubscribe: (() => void) | null = null;
   private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
+  private detachDrag: (() => void) | null = null;
+  private dragPos: { left: number; top: number } | null = null;
 
   constructor(
     private readonly store: DiagnosticsStore,
@@ -283,6 +286,8 @@ export class DiagnosticsPanel {
   }
 
   destroy(): void {
+    this.detachDrag?.();
+    this.detachDrag = null;
     if (this.keydownHandler && typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
@@ -476,8 +481,8 @@ export class DiagnosticsPanel {
         }
       </style>
       <div class="card">
-        <div class="hdr">
-          <div class="title">${APP_NAME} v${s.version}</div>
+        <div class="hdr" id="diag-drag-hdr" title="按住标题栏可拖动面板">
+          <div class="title"><span style="color:#64748b;margin-right:5px;letter-spacing:-1px">⋮⋮</span>${APP_NAME} v${s.version}</div>
           <button type="button" class="btn" id="btn-close">关闭</button>
         </div>
 
@@ -557,6 +562,20 @@ export class DiagnosticsPanel {
         </div>
       </div>
     `;
+
+    this.detachDrag?.();
+    this.detachDrag = null;
+    const dragHdr = this.shadow.getElementById('diag-drag-hdr');
+    if (dragHdr && this.host) {
+      this.detachDrag = attachPanelDrag({
+        host: this.host,
+        handle: dragHdr,
+        positionRef: this.dragPos,
+        onPositionChange: (pos) => {
+          this.dragPos = pos;
+        },
+      });
+    }
 
     this.shadow.getElementById('btn-close')?.addEventListener('click', () => this.hide());
     this.shadow.getElementById('btn-bilingual')?.addEventListener('click', () => {

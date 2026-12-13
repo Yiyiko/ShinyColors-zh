@@ -37,6 +37,7 @@ import {
   BilingualSettingsPanel,
   DiagnosticsPanel,
   DiagnosticsStore,
+  DirectCollectPanel,
   FloatingEntry,
   formatBilingualModeLabel,
   formatMtSummaryLabel,
@@ -87,6 +88,8 @@ async function bootstrap(): Promise<void> {
   let bilingualPanel!: BilingualSettingsPanel;
   let mtPanel!: TranslateSettingsPanel;
   let floatingEntry!: FloatingEntry;
+  const directCollectPanel = new DirectCollectPanel();
+  let directCollectAbort: AbortController | null = null;
 
   // Lazy Story Radar state (zero boot overhead while disabled)
   let capturedRequireFn: ((id: number | string) => unknown) | null = null;
@@ -210,7 +213,7 @@ async function bootstrap(): Promise<void> {
     },
     onOneClickDirectCollect: async () => {
       if (directCollectBusy) {
-        showToast('一键直采正在进行中，请稍候...', { variant: 'info' });
+        directCollectPanel.show();
         return;
       }
       const cfg = readAssetGatewayConfig();
@@ -224,19 +227,42 @@ async function bootstrap(): Promise<void> {
         return;
       }
       directCollectBusy = true;
-      try {
-        showToast('一键直采启动：正在拉取最新卡图、剧情 JSON 并更新目录...', {
-          variant: 'info',
-        });
+      directCollectAbort = new AbortController();
+      const signal = directCollectAbort.signal;
 
+      const liveStats = {
+        uploadedImages: 0,
+        uploadedStories: 0,
+        upsertedCatalog: 0,
+        skipped: 0,
+        failed: 0,
+      };
+      const syncStats = () => directCollectPanel.setStats({ ...liveStats });
+
+      directCollectPanel.show({
+        onAbort: () => directCollectAbort?.abort(),
+      });
+      directCollectPanel.reset('准备启动一键直采...');
+      directCollectPanel.appendLog('info', `目标网关：${cfg.url}`);
+
+      try {
         let curUploaded = 0;
         const snap = editor.getLastStory();
-        if (snap) {
+        if (snap && !signal.aborted) {
+          directCollectPanel.setProgress(5, `推送当前剧情：${snap.path}`);
           try {
-            await pushStorySnapshotToGateway(snap, cfg);
+            const pushed = await pushStorySnapshotToGateway(snap, cfg);
             curUploaded = 1;
-          } catch {
-            // Non-fatal; proceed to cards & radar stories
+            liveStats.uploadedStories += 1;
+            directCollectPanel.appendLog('ok', `已推送当前剧情 ${pushed.path} (${pushed.bytes} B)`);
+            syncStats();
+          } catch (e) {
+            liveStats.failed += 1;
+            directCollectPanel.appendLog(
+              'warn',
+              `当前剧情推送失败：${e instanceof Error ? e.message : String(e)}`,
+            );
+            syncStats();
           }
         }
 
@@ -246,41 +272,78 @@ async function bootstrap(): Promise<void> {
           rawScenarioLoad: rawScenarioLoadFn,
           scenarioModule: rawScenarioModule,
           cfg,
-          onProgress: (msg) => showToast(msg, { variant: 'info' }),
+          signal,
+          onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
+          onProgress: (msg, done = 0, total = 1) => {
+            const pct = 10 + Math.round((done / Math.max(1, total)) * 55);
+            directCollectPanel.setProgress(pct, msg);
+          },
+          onSummaryChange: (s) => {
+            liveStats.uploadedImages = s.uploadedImages;
+            liveStats.uploadedStories = curUploaded + s.uploadedStories;
+            liveStats.upsertedCatalog = s.upsertedCatalogEntries;
+            liveStats.skipped = s.skippedImages + s.skippedStories;
+            liveStats.failed = s.failedCards;
+            syncStats();
+          },
         });
 
         let radarUploaded = 0;
-        const radar = lastRadarResult ?? (await runStoryRadarScan());
-        if (radar && rawScenarioLoadFn) {
-          const candidates = (
-            radar.newSinceBaseline.length > 0 ? radar.newSinceBaseline : radar.uncoveredStories
-          ).map((x) => x.path);
-          if (candidates.length > 0) {
-            const radarRes = await syncOfficialStoriesToGateway({
-              paths: candidates,
-              assetMap,
-              requireFn: capturedRequireFn as never,
-              rawScenarioLoad: rawScenarioLoadFn,
-              scenarioModule: rawScenarioModule,
-              cfg,
-              limit: 15,
-              onProgress: (msg) => showToast(msg, { variant: 'info' }),
-            });
-            radarUploaded = radarRes.uploaded;
+        if (!signal.aborted) {
+          const radar = lastRadarResult ?? (await runStoryRadarScan());
+          if (radar && rawScenarioLoadFn) {
+            const candidates = (
+              radar.newSinceBaseline.length > 0 ? radar.newSinceBaseline : radar.uncoveredStories
+            ).map((x) => x.path);
+            if (candidates.length > 0) {
+              directCollectPanel.appendLog(
+                'info',
+                `开始直采雷达候选剧情（最多 15 话 / 共 ${candidates.length} 话）...`,
+              );
+              const radarRes = await syncOfficialStoriesToGateway({
+                paths: candidates,
+                assetMap,
+                requireFn: capturedRequireFn as never,
+                rawScenarioLoad: rawScenarioLoadFn,
+                scenarioModule: rawScenarioModule,
+                cfg,
+                limit: 15,
+                signal,
+                onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
+                onProgress: (msg, done = 0, total = 1) => {
+                  const pct = 68 + Math.round((done / Math.max(1, total)) * 30);
+                  directCollectPanel.setProgress(pct, msg);
+                },
+              });
+              radarUploaded = radarRes.uploaded;
+              liveStats.uploadedStories = curUploaded + cardRes.uploadedStories + radarUploaded;
+              liveStats.skipped += radarRes.skipped;
+              liveStats.failed += radarRes.failed;
+              syncStats();
+            } else {
+              directCollectPanel.appendLog('info', '雷达暂无待补采的新剧情。');
+            }
           }
         }
 
-        const totalStories = curUploaded + cardRes.uploadedStories + radarUploaded;
-        showToast(
-          `一键直采完成：卡图 +${cardRes.uploadedImages}｜剧情 +${totalStories}｜目录 +${cardRes.upsertedCatalogEntries}（已有项已自动跳过）`,
-          { variant: 'info' },
-        );
+        if (signal.aborted) {
+          directCollectPanel.setRunningState(false, '已停止');
+          directCollectPanel.appendLog('warn', '用户已手动停止本次一键直采。');
+        } else {
+          directCollectPanel.setProgress(100, '一键直采全部完成！');
+          directCollectPanel.setRunningState(false, '已完成');
+          const summaryMsg = `一键直采完成：卡图 +${liveStats.uploadedImages}｜剧情 +${liveStats.uploadedStories}｜目录 +${liveStats.upsertedCatalog}｜跳过 ${liveStats.skipped}`;
+          directCollectPanel.appendLog('ok', summaryMsg);
+          showToast(summaryMsg, { variant: 'info' });
+        }
       } catch (err) {
-        showToast(`一键直采失败：${err instanceof Error ? err.message : String(err)}`, {
-          variant: 'warn',
-        });
+        const msg = err instanceof Error ? err.message : String(err);
+        directCollectPanel.setRunningState(false, signal.aborted ? '已停止' : '出错');
+        directCollectPanel.appendLog('err', `采集终止：${msg}`);
+        showToast(`一键直采失败：${msg}`, { variant: 'warn' });
       } finally {
         directCollectBusy = false;
+        directCollectAbort = null;
       }
     },
   });

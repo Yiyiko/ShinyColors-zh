@@ -24,9 +24,10 @@ declare global {
     }) => void;
     onerror?: (error: unknown) => void;
     ontimeout?: () => void;
+    onabort?: () => void;
   }
 
-  function GM_xmlhttpRequest(details: GMXmlHttpRequestDetails): void;
+  function GM_xmlhttpRequest(details: GMXmlHttpRequestDetails): { abort?: () => void } | void;
 
   const unsafeWindow: Window & typeof globalThis;
 }
