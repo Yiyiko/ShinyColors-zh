@@ -538,7 +538,7 @@ export class DiagnosticsPanel {
             <button type="button" class="tool-btn" id="btn-custom-source">设置自定义数据源</button>
             <button type="button" class="tool-btn" id="btn-clear">清空本地翻译缓存</button>
             <button type="button" class="tool-btn" id="btn-gateway-cfg">配置自有资源网关</button>
-            <button type="button" class="tool-btn" id="btn-one-click-collect" style="grid-column:1 / -1;border-color:rgba(56,189,248,.45);background:rgba(14,165,233,.16);color:#e0f2fe;font-weight:600">一键直采（新卡图 + 剧情 JSON + 目录）</button>
+            <button type="button" class="tool-btn" id="btn-one-click-collect" style="grid-column:1 / -1;border-color:rgba(56,189,248,.45);background:rgba(14,165,233,.16);color:#e0f2fe;font-weight:600">一键直采（卡图 + 剧情 + 耳语 + 目录）</button>
           </div>
         </details>
 

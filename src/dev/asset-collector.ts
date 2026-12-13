@@ -18,8 +18,35 @@ export interface OfficialCardSyncSummary {
   skippedImages: number;
   uploadedStories: number;
   skippedStories: number;
+  uploadedWhispers: number;
+  skippedWhispers: number;
+  failedWhispers: number;
   upsertedCatalogEntries: number;
   failedCards: number;
+}
+
+export interface WhisperTrackAsset {
+  supportIdolId: string;
+  filename: string;
+  /** Normalized relative path under assets/, e.g. `sounds/voice/whisper/2040120190/01.m4a` */
+  relPath: string;
+  rawAssetPath: string;
+}
+
+export interface WhisperDiscoveryResult {
+  byCard: Map<string, WhisperTrackAsset[]>;
+  totalTracks: number;
+  /** Up to 5 raw whisper-related URLs from ASSET_MAP for diagnostics */
+  diagnosticSamples: string[];
+}
+
+export interface WhisperSyncSummary {
+  checkedCards: number;
+  checkedTracks: number;
+  uploadedTracks: number;
+  skippedTracks: number;
+  failedTracks: number;
+  missingCards: string[];
 }
 
 export interface OfficialStoryBatchSummary {
@@ -354,6 +381,7 @@ async function uploadBinaryToGateway(
   buffer: ArrayBuffer,
   contentType: string,
   signal?: AbortSignal,
+  timeoutMs = 18_000,
 ): Promise<void> {
   const encoded = relPath.split('/').map(encodeURIComponent).join('/');
   // Pass raw ArrayBuffer directly (avoids Firefox Violentmonkey Blob structured-clone hangs)
@@ -365,7 +393,7 @@ async function uploadBinaryToGateway(
       'Content-Type': contentType,
     },
     data: buffer,
-    timeout: 18_000,
+    timeout: timeoutMs,
     signal,
   });
   if (res.status < 200 || res.status >= 300) {
@@ -424,6 +452,268 @@ function buildKnownStorySet(assetMap: AssetMapLike | null): Set<string> | null {
     if (m) set.add(m[1].toLowerCase());
   }
   return set.size > 0 ? set : null;
+}
+
+const WHISPER_AUDIO_PATH_RE =
+  /(?:^|\/)(sounds\/voice\/whisper\/(\d{6,12})\/([^/?#]+\.(?:m4a|mp3|ogg|wav)))$/i;
+
+export function guessAudioContentType(relPath: string): string {
+  const lower = relPath.toLowerCase();
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  return 'application/octet-stream';
+}
+
+export function isLikelyAudioBuffer(buf: ArrayBuffer): boolean {
+  if (buf.byteLength < 512) return false;
+  const view = new Uint8Array(buf, 0, Math.min(buf.byteLength, 64));
+  let pos = 0;
+  while (
+    pos < view.length &&
+    (view[pos] === 0x20 || view[pos] === 0x09 || view[pos] === 0x0a || view[pos] === 0x0d)
+  ) {
+    pos += 1;
+  }
+  const first = view[pos] ?? 0;
+  // Reject HTML / JSON text responses masquerading as audio
+  return first !== 0x3c && first !== 0x7b && first !== 0x5b;
+}
+
+export function discoverWhisperAssetsFromUrls(
+  urls: readonly unknown[],
+  filterSupportIdolId?: string,
+): WhisperDiscoveryResult {
+  const filterId = filterSupportIdolId?.trim() || '';
+  const byCard = new Map<string, WhisperTrackAsset[]>();
+  const seenRel = new Set<string>();
+  const diagnosticSamples: string[] = [];
+
+  for (const raw of urls) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const cleaned = raw.replace(/\\/g, '/').replace(/[?#].*$/, '');
+    if (diagnosticSamples.length < 5 && /whisper/i.test(cleaned)) {
+      diagnosticSamples.push(cleaned);
+    }
+    const match = cleaned.match(WHISPER_AUDIO_PATH_RE);
+    if (!match) continue;
+    const relPath = match[1];
+    const supportIdolId = match[2];
+    const filename = match[3];
+    if (filterId && supportIdolId !== filterId) continue;
+
+    const dedupKey = relPath.toLowerCase();
+    if (seenRel.has(dedupKey)) continue;
+    seenRel.add(dedupKey);
+
+    let list = byCard.get(supportIdolId);
+    if (!list) {
+      list = [];
+      byCard.set(supportIdolId, list);
+    }
+    list.push({
+      supportIdolId,
+      filename,
+      relPath,
+      rawAssetPath: cleaned,
+    });
+  }
+
+  let totalTracks = 0;
+  for (const list of byCard.values()) {
+    list.sort((a, b) =>
+      a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+    totalTracks += list.length;
+  }
+
+  return { byCard, totalTracks, diagnosticSamples };
+}
+
+export function discoverWhisperAssetsInAssetMap(
+  assetMap: AssetMapLike | null,
+  filterSupportIdolId?: string,
+): WhisperDiscoveryResult {
+  if (!assetMap || typeof assetMap.getUrls !== 'function') {
+    return { byCard: new Map(), totalTracks: 0, diagnosticSamples: [] };
+  }
+  const urls = assetMap.getUrls();
+  if (!Array.isArray(urls) || urls.length === 0) {
+    return { byCard: new Map(), totalTracks: 0, diagnosticSamples: [] };
+  }
+  return discoverWhisperAssetsFromUrls(urls, filterSupportIdolId);
+}
+
+/**
+ * Pulls S-card whisper audio files (`sounds/voice/whisper/<supportIdolId>/*.m4a`) directly
+ * using the live browser `_enza_session` cookie and uploads missing tracks to R2.
+ */
+export async function syncWhisperVoicesToGateway(opts: {
+  supportIdolIds?: readonly string[];
+  cardHashes?: ReadonlyMap<string, string>;
+  assetMap: AssetMapLike | null;
+  requireFn: WebpackRequire | null;
+  cfg?: AssetGatewayConfig;
+  force?: boolean;
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
+  onProgress?: (msg: string, done?: number, total?: number) => void;
+  onSummaryChange?: (summary: WhisperSyncSummary) => void;
+}): Promise<WhisperSyncSummary> {
+  const cfg = opts.cfg ?? readAssetGatewayConfig();
+  if (!cfg.token) {
+    throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
+  }
+
+  const discovery = discoverWhisperAssetsInAssetMap(opts.assetMap);
+  const targetIds =
+    opts.supportIdolIds && opts.supportIdolIds.length > 0
+      ? Array.from(new Set(opts.supportIdolIds.map((id) => id.trim()).filter(Boolean)))
+      : Array.from(discovery.byCard.keys()).sort((a, b) =>
+          a.localeCompare(b, undefined, { numeric: true }),
+        );
+
+  const summary: WhisperSyncSummary = {
+    checkedCards: 0,
+    checkedTracks: 0,
+    uploadedTracks: 0,
+    skippedTracks: 0,
+    failedTracks: 0,
+    missingCards: [],
+  };
+
+  const totalPlannedTracks = targetIds.reduce(
+    (acc, id) => acc + (discovery.byCard.get(id)?.length ?? 0),
+    0,
+  );
+  const win = getPageWindow();
+
+  for (const supportIdolId of targetIds) {
+    if (opts.signal?.aborted) break;
+    summary.checkedCards += 1;
+    const tracks = discovery.byCard.get(supportIdolId) ?? [];
+
+    if (tracks.length === 0) {
+      summary.missingCards.push(supportIdolId);
+      const sampleHint =
+        discovery.diagnosticSamples.length > 0
+          ? `（清单样例：${discovery.diagnosticSamples[0]}）`
+          : '';
+      opts.onLog?.(
+        'warn',
+        `耳语卡 ${supportIdolId} 在当前游戏资源清单中无 sounds/voice/whisper/${supportIdolId}/ 音轨（清单共含 ${discovery.byCard.size} 张耳语卡）${sampleHint}`,
+      );
+      opts.onSummaryChange?.({ ...summary });
+      continue;
+    }
+
+    opts.onLog?.('info', `耳语卡 ${supportIdolId} 发现 ${tracks.length} 条音频，开始核验与直采...`);
+
+    for (const track of tracks) {
+      if (opts.signal?.aborted) break;
+      summary.checkedTracks += 1;
+      opts.onProgress?.(
+        `直采耳语 (${summary.checkedTracks}/${Math.max(1, totalPlannedTracks)}) ${supportIdolId}/${track.filename}`,
+        summary.checkedTracks,
+        Math.max(1, totalPlannedTracks),
+      );
+
+      if (!opts.force && (await existsInGatewayR2(cfg.url, track.relPath, opts.signal))) {
+        summary.skippedTracks += 1;
+        opts.onLog?.('skip', `耳语 ${track.relPath} 已在 R2，跳过`);
+        opts.onSummaryChange?.({ ...summary });
+        continue;
+      }
+
+      const cardHash = opts.cardHashes?.get(supportIdolId) || '';
+      const urlCandidates: string[] = [];
+      const plainUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, track.relPath, '');
+      if (plainUrl) urlCandidates.push(plainUrl);
+      if (cardHash) {
+        const hashedUrl = buildOfficialAssetUrl(
+          opts.assetMap,
+          opts.requireFn,
+          track.relPath,
+          cardHash,
+        );
+        if (hashedUrl && !urlCandidates.includes(hashedUrl)) urlCandidates.push(hashedUrl);
+      }
+
+      if (urlCandidates.length === 0) {
+        summary.failedTracks += 1;
+        opts.onLog?.('warn', `耳语 ${track.relPath} 加密地址未就绪`);
+        opts.onSummaryChange?.({ ...summary });
+        continue;
+      }
+
+      const t0 = Date.now();
+      let downloadedBuf: ArrayBuffer | null = null;
+      let contentType = guessAudioContentType(track.relPath);
+      let lastErr = '';
+
+      for (const officialUrl of urlCandidates) {
+        if (opts.signal?.aborted) break;
+        try {
+          const resp = await fetchWithTimeout(win, officialUrl, 60_000, opts.signal);
+          if (!resp.ok) {
+            lastErr = `官服 HTTP ${resp.status}`;
+            continue;
+          }
+          const ct = (resp.headers.get('Content-Type') || '').toLowerCase();
+          if (ct.includes('text/html')) {
+            lastErr = '官服返回 HTML';
+            continue;
+          }
+          const buf = await resp.arrayBuffer();
+          if (!isLikelyAudioBuffer(buf)) {
+            lastErr = `音频校验失败 (${buf.byteLength} B)`;
+            continue;
+          }
+          downloadedBuf = buf;
+          if (ct.startsWith('audio/')) contentType = ct;
+          break;
+        } catch (err) {
+          lastErr = err instanceof Error ? err.message : String(err);
+        }
+      }
+
+      if (!downloadedBuf) {
+        summary.failedTracks += 1;
+        opts.onLog?.('err', `耳语 ${track.relPath} 拉取失败：${lastErr || '未知错误'}`);
+        opts.onSummaryChange?.({ ...summary });
+        continue;
+      }
+
+      try {
+        await uploadBinaryToGateway(
+          cfg,
+          track.relPath,
+          downloadedBuf,
+          contentType,
+          opts.signal,
+          90_000,
+        );
+        summary.uploadedTracks += 1;
+        const sizeMb = (downloadedBuf.byteLength / (1024 * 1024)).toFixed(2);
+        opts.onLog?.(
+          'ok',
+          `已上传耳语 ${track.relPath} (${sizeMb} MB, ${Date.now() - t0}ms)`,
+        );
+        opts.onSummaryChange?.({ ...summary });
+        await sleepMs(120);
+      } catch (err) {
+        summary.failedTracks += 1;
+        opts.onLog?.(
+          'err',
+          `上传耳语 ${track.relPath} 失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+        opts.onSummaryChange?.({ ...summary });
+      }
+    }
+  }
+
+  return summary;
 }
 
 async function fetchWithTimeout(
@@ -703,6 +993,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
   const cards = (Array.isArray(recentRaw) ? recentRaw : []).slice(0, opts.limit ?? 8) as RecentCardItem[];
   opts.onLog?.('info', `获取到 ${cards.length} 张最近更新卡片，开始逐卡核验...`);
   const knownStories = buildKnownStorySet(opts.assetMap);
+  const whisperDiscovery = discoverWhisperAssetsInAssetMap(opts.assetMap);
 
   const summary: OfficialCardSyncSummary = {
     checkedCards: 0,
@@ -710,6 +1001,9 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     skippedImages: 0,
     uploadedStories: 0,
     skippedStories: 0,
+    uploadedWhispers: 0,
+    skippedWhispers: 0,
+    failedWhispers: 0,
     upsertedCatalogEntries: 0,
     failedCards: 0,
   };
@@ -859,6 +1153,23 @@ export async function syncRecentOfficialCardsToGateway(opts: {
 
     if (cardHadErr) {
       summary.failedCards += 1;
+      opts.onSummaryChange?.({ ...summary });
+    }
+
+    // Automatically collect S-card whisper voices if this Support card has tracks in ASSET_MAP
+    if (!opts.signal?.aborted && isSupport && whisperDiscovery.byCard.has(enzaId)) {
+      const whisperRes = await syncWhisperVoicesToGateway({
+        supportIdolIds: [enzaId],
+        cardHashes: cardHash ? new Map([[enzaId, cardHash]]) : undefined,
+        assetMap: opts.assetMap,
+        requireFn: opts.requireFn,
+        cfg,
+        signal: opts.signal,
+        onLog: opts.onLog,
+      });
+      summary.uploadedWhispers += whisperRes.uploadedTracks;
+      summary.skippedWhispers += whisperRes.skippedTracks;
+      summary.failedWhispers += whisperRes.failedTracks;
       opts.onSummaryChange?.({ ...summary });
     }
   }
