@@ -352,6 +352,20 @@ export class DataRepository {
     return `${base}/${cleanRel}?v=${encodeURIComponent(hash)}`;
   }
 
+  buildAssetUrls(relPath: string, manifest: ManifestData): string[] {
+    const hash = manifest.files[relPath];
+    if (!hash) return [];
+    const cleanRel = relPath.replace(/^\/+/, '');
+    const qs = `?v=${encodeURIComponent(hash)}`;
+    const bases = this.getOrderedSources();
+    const urls: string[] = [];
+    for (const rawBase of bases) {
+      const url = `${rawBase.replace(/\/+$/, '')}/${cleanRel}${qs}`;
+      if (!urls.includes(url)) urls.push(url);
+    }
+    return urls;
+  }
+
   async clearCache(): Promise<void> {
     await this.cache.clear();
     writePreferredSource(null);

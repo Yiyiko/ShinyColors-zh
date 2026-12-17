@@ -1,7 +1,7 @@
 import { getPageWindow } from '../boot/page-window';
 import type { WebpackRequire } from '../boot/capture-require';
 import type { CapturedStorySnapshot } from './story-editor';
-import type { RadarStoryEntry } from './story-radar';
+import { RADAR_CHARACTER_NAMES, type RadarStoryEntry } from './story-radar';
 
 export const ASSET_GATEWAY_URL_KEY = 'sczh:assetGatewayUrl';
 export const ASSET_GATEWAY_TOKEN_KEY = 'sczh:assetGatewayToken';
@@ -693,6 +693,15 @@ export function buildRadarCatalogUpsertItems(params: {
 }): CatalogUpsertItem[] {
   const nowUnix = params.nowUnix ?? Math.floor(Date.now() / 1000);
   const gameEventGroups = new Map<string, Array<{ epNum: number; path: string }>>();
+  const preloadedCardGroups = new Map<
+    string,
+    {
+      isProduce: boolean;
+      charId3: string;
+      cardSeq: string;
+      eps: Array<{ epNum: number; path: string }>;
+    }
+  >();
   const specialPaths: Array<{ storyId: string; path: string }> = [];
 
   for (const raw of params.readyPaths) {
@@ -715,6 +724,24 @@ export function buildRadarCatalogUpsertItems(params: {
       continue;
     }
 
+    const cardEventMatch = clean.match(/^produce_events\/([23])(\d{3})(\d{3})(\d{2})\.json$/i);
+    if (cardEventMatch) {
+      const isProduce = cardEventMatch[1] === '2';
+      const charId3 = cardEventMatch[2];
+      const cardSeq = cardEventMatch[3];
+      const epNum = Number(cardEventMatch[4]);
+      const key = `${cardEventMatch[1]}-${charId3}-${cardSeq}`;
+      let group = preloadedCardGroups.get(key);
+      if (!group) {
+        group = { isProduce, charId3, cardSeq, eps: [] };
+        preloadedCardGroups.set(key, group);
+      }
+      if (!group.eps.some((x) => x.path === clean)) {
+        group.eps.push({ epNum, path: clean });
+      }
+      continue;
+    }
+
     const specialMatch = clean.match(/^special_communications\/([a-z0-9_-]+)\.json$/i);
     if (specialMatch) {
       specialPaths.push({ storyId: specialMatch[1], path: clean });
@@ -722,6 +749,28 @@ export function buildRadarCatalogUpsertItems(params: {
   }
 
   const items: CatalogUpsertItem[] = [];
+
+  for (const [, group] of Array.from(preloadedCardGroups.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
+    group.eps.sort((a, b) => a.epNum - b.epNum || a.path.localeCompare(b.path));
+    const charName = RADAR_CHARACTER_NAMES[group.charId3] || group.charId3;
+    const charNum = String(Number(group.charId3));
+    const communications = group.eps.map((ep, idx) => ({
+      name: ep.epNum === 11 && group.isProduce ? 'True End' : `第${idx + 1}話`,
+      title: ep.epNum === 11 && group.isProduce ? 'True End' : `Episode ${String(ep.epNum).padStart(2, '0')}`,
+      jsonPath: ep.path,
+    }));
+    items.push({
+      group: group.isProduce ? 'produceIdolEvents' : 'supportIdolEvents',
+      entry: {
+        characterId: charNum !== 'NaN' ? charNum : undefined,
+        openAt: nowUnix,
+        name: `【待命名新卡 ${charName}】${group.isProduce ? 'P卡' : 'S卡'} #${group.cardSeq}`,
+        communications,
+      },
+    });
+  }
 
   for (const [prefix, eps] of Array.from(gameEventGroups.entries()).sort((a, b) =>
     a[0].localeCompare(b[0]),

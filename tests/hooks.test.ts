@@ -495,9 +495,10 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
       expect(String(styleEl?.textContent)).toContain('font-weight: 700');
       expect(String(styleEl?.textContent)).toContain('data/font/heiti.woff2?v=h_fnt1');
       expect(String(styleEl?.textContent)).toContain('data/font/yuanti.woff2?v=h_fnt2');
+      expect(String(styleEl?.textContent)).toContain('cdn.jsdelivr.net/gh/Yiyiko/ShinyColors-zh@gh-pages/data/font/heiti.woff2?v=h_fnt1');
       expect(byId.get('sczh-font-preload-heiti')?.rel).toBe('preload');
       expect(byId.get('sczh-font-preload-yuanti')?.rel).toBe('preload');
-      expect(loadedQueries.length).toBe(4);
+      expect(loadedQueries.length).toBe(5);
       expect(updateCalls).toBe(2); // Re-rasterized automatically once fonts loaded
     } finally {
       (globalThis as Record<string, unknown>).document = origDoc;

@@ -742,12 +742,15 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
             }
           }
         };
-        window.addEventListener(SCZH_FONTS_READY_EVENT, onFontsReady, { once: true });
+        window.addEventListener(SCZH_FONTS_READY_EVENT, onFontsReady);
         if (typeof setTimeout === 'function') {
           setTimeout(() => {
             fontsReady = true;
             preFontRefs.length = 0;
-          }, 15000);
+            if (typeof window.removeEventListener === 'function') {
+              window.removeEventListener(SCZH_FONTS_READY_EVENT, onFontsReady);
+            }
+          }, 60_000);
         }
       }
 

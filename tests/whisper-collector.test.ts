@@ -206,20 +206,41 @@ describe('whisper voice asset discovery', () => {
     expect(selected[2].matchedRadar).toBe(false);
   });
 
-  it('builds R2 catalog upsert items for new radar gameEvents and specialEvents only', () => {
+  it('builds R2 catalog upsert items for preloaded cards, gameEvents, and specialEvents', () => {
     const items = buildRadarCatalogUpsertItems({
       readyPaths: [
         'game_event_communications/400110502.json',
         'game_event_communications/400110501.json',
         'game_event_communications/400110001.json', // already in catalog
         'special_communications/490290099.json',
-        'produce_events/200402501.json', // card event, handled by card upsert
+        'produce_events/200402501.json',
+        'produce_events/200402511.json',
       ],
       existingStoryPaths: new Set(['game_event_communications/400110001.json']),
       nowUnix: 1797480000,
     });
 
     expect(items).toEqual([
+      {
+        group: 'produceIdolEvents',
+        entry: {
+          characterId: '4',
+          openAt: 1797480000,
+          name: '【待命名新卡 月冈恋钟】P卡 #025',
+          communications: [
+            {
+              name: '第1話',
+              title: 'Episode 01',
+              jsonPath: 'produce_events/200402501.json',
+            },
+            {
+              name: 'True End',
+              title: 'True End',
+              jsonPath: 'produce_events/200402511.json',
+            },
+          ],
+        },
+      },
       {
         group: 'gameEvents',
         entry: {

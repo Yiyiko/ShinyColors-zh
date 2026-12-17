@@ -5,6 +5,25 @@ const FONT_PRELOAD_PREFIX = 'sczh-font-preload-';
 export const SCZH_FONTS_READY_EVENT = 'sczh:fonts-ready';
 
 const GAME_FONT_CSS_RE = /primula-(?:UDKakugo|Humming)/i;
+const FONT_VERIFY_SAMPLE = '灯织快带他去派出所吧樱木真乃';
+const FONT_RETRY_DELAYS_MS = [3_000, 8_000, 15_000] as const;
+
+interface FontsApiLike {
+  load?: (font: string, text?: string) => Promise<unknown>;
+  check?: (font: string, text?: string) => boolean;
+}
+
+function resolveAssetUrls(ctx: HookContext, relPath: string, manifest: Parameters<HookContext['repo']['buildAssetUrl']>[1]): string[] {
+  const repoAny = ctx.repo as HookContext['repo'] & {
+    buildAssetUrls?: (p: string, m: typeof manifest) => string[];
+  };
+  if (typeof repoAny.buildAssetUrls === 'function') {
+    const list = repoAny.buildAssetUrls(relPath, manifest);
+    if (list.length > 0) return list;
+  }
+  const single = ctx.repo.buildAssetUrl(relPath, manifest);
+  return single ? [single] : [];
+}
 
 function upsertFontPreload(id: string, href: string): void {
   const existing = document.getElementById(id);
@@ -34,14 +53,64 @@ function neutralizeGameFontStyles(head: Element): number {
   return removed;
 }
 
-function pushFace(rules: string[], family: string, weight: number, primaryUrl: string): void {
+function pushFace(rules: string[], family: string, weight: number, urls: readonly string[]): void {
+  const srcList = urls.map((u) => `url("${u}") format("woff2")`).join(',\n    ');
   rules.push(`
 @font-face {
   font-family: "${family}";
   font-weight: ${weight};
   font-display: swap;
-  src: url("${primaryUrl}") format("woff2");
+  src: ${srcList};
 }`);
+}
+
+function dispatchFontsReady(): void {
+  if (typeof window === 'undefined') return;
+  (window as unknown as Record<string, unknown>).__SCZH_FONTS_READY__ = true;
+  if (typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(SCZH_FONTS_READY_EVENT));
+  }
+}
+
+function scheduleFontWarmup(fontsApi: FontsApiLike, attempt = 0): void {
+  const queries = [
+    '400 16px "UDKakugo_SmallPr6-B"',
+    '700 16px "UDKakugo_SmallPr6-B"',
+    '400 16px "UDKakugoSmallPr6-B"',
+    '400 16px "HummingStd-E"',
+    '400 16px "UDKakugo_SmallPr6-E"',
+  ];
+  const loads = queries.map((q) => fontsApi.load!(q, FONT_VERIFY_SAMPLE));
+
+  void Promise.allSettled(loads).then((results) => {
+    let anyFulfilled = false;
+    let loadedFaceCount = 0;
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        anyFulfilled = true;
+        if (Array.isArray(r.value)) {
+          loadedFaceCount += r.value.length;
+        }
+      }
+    }
+
+    const browserCheckFailed =
+      typeof fontsApi.check === 'function' &&
+      loadedFaceCount === 0 &&
+      !fontsApi.check('400 16px "UDKakugo_SmallPr6-B"', FONT_VERIFY_SAMPLE);
+
+    if (anyFulfilled && !browserCheckFailed) {
+      dispatchFontsReady();
+      return;
+    }
+
+    const nextDelay = FONT_RETRY_DELAYS_MS[attempt];
+    if (typeof nextDelay === 'number' && typeof setTimeout === 'function') {
+      setTimeout(() => scheduleFontWarmup(fontsApi, attempt + 1), nextDelay);
+    } else if (anyFulfilled) {
+      dispatchFontsReady();
+    }
+  });
 }
 
 export async function installFontHook(ctx: HookContext): Promise<HookInstallResult> {
@@ -52,30 +121,30 @@ export async function installFontHook(ctx: HookContext): Promise<HookInstallResu
 
   try {
     const { manifest } = await ctx.repo.getManifest();
-    const heitiUrl = ctx.repo.buildAssetUrl('data/font/heiti.woff2', manifest);
-    const yuantiUrl = ctx.repo.buildAssetUrl('data/font/yuanti.woff2', manifest);
+    const heitiUrls = resolveAssetUrls(ctx, 'data/font/heiti.woff2', manifest);
+    const yuantiUrls = resolveAssetUrls(ctx, 'data/font/yuanti.woff2', manifest);
 
-    if (!heitiUrl && !yuantiUrl) {
+    if (heitiUrls.length === 0 && yuantiUrls.length === 0) {
       ctx.diag.setHook('font', 'notFound', 'font assets missing in manifest');
       return { name: 'font', status: 'notFound', detail: 'font assets missing in manifest' };
     }
 
     const rules: string[] = [];
-    const regularUrl = heitiUrl ?? yuantiUrl!;
-    const boldUrl = yuantiUrl ?? heitiUrl!;
+    const regularUrls = heitiUrls.length > 0 ? heitiUrls : yuantiUrls;
+    const boldUrls = yuantiUrls.length > 0 ? yuantiUrls : heitiUrls;
 
-    if (heitiUrl) upsertFontPreload(`${FONT_PRELOAD_PREFIX}heiti`, heitiUrl);
-    if (yuantiUrl) upsertFontPreload(`${FONT_PRELOAD_PREFIX}yuanti`, yuantiUrl);
+    if (heitiUrls[0]) upsertFontPreload(`${FONT_PRELOAD_PREFIX}heiti`, heitiUrls[0]);
+    if (yuantiUrls[0]) upsertFontPreload(`${FONT_PRELOAD_PREFIX}yuanti`, yuantiUrls[0]);
 
     // Override ALL 4 game font-family names (including PR #17238 alias "UDKakugoSmallPr6-B" without underscore)
-    // so Bandai Namco's Japanese primula-* subsets can never mix thick JP kanji with thin CN glyphs.
+    // with multi-mirror fallback URLs so transient GitHub Pages glitches never drop back to system fonts.
     for (const family of ['UDKakugo_SmallPr6-B', 'UDKakugoSmallPr6-B']) {
-      pushFace(rules, family, 400, regularUrl);
-      pushFace(rules, family, 700, boldUrl);
+      pushFace(rules, family, 400, regularUrls);
+      pushFace(rules, family, 700, boldUrls);
     }
     for (const family of ['HummingStd-E', 'UDKakugo_SmallPr6-E']) {
-      pushFace(rules, family, 400, boldUrl);
-      pushFace(rules, family, 700, boldUrl);
+      pushFace(rules, family, 400, boldUrls);
+      pushFace(rules, family, 700, boldUrls);
     }
 
     const head = document.head ?? document.documentElement;
@@ -89,7 +158,7 @@ export async function installFontHook(ctx: HookContext): Promise<HookInstallResu
     style.textContent = rules.join('\n');
     head.appendChild(style);
 
-    // Watch <head> briefly in case webpack style-loader injects game font.css after our hook installs
+    // Keep persistent lightweight <head> guard so late-mounted game font.css chunks can never override our faces
     if (typeof MutationObserver === 'function' && head) {
       const obs = new MutationObserver(() => {
         const stripped = neutralizeGameFontStyles(head);
@@ -98,31 +167,17 @@ export async function installFontHook(ctx: HookContext): Promise<HookInstallResu
         }
       });
       obs.observe(head, { childList: true });
-      if (typeof setTimeout === 'function') {
-        setTimeout(() => obs.disconnect(), 20_000);
-      }
     }
 
-    // Pre-warm all overridden faces and notify text hook to re-rasterize any early-mounted canvas labels
-    const fontsApi = (document as Document & { fonts?: { load?: (font: string) => Promise<unknown> } }).fonts;
+    // Pre-warm all overridden faces with real Chinese sample text, retrying automatically on transient failure
+    const fontsApi = (document as Document & { fonts?: FontsApiLike }).fonts;
     if (fontsApi && typeof fontsApi.load === 'function') {
-      const loads: Promise<unknown>[] = [
-        fontsApi.load('400 16px "UDKakugo_SmallPr6-B"'),
-        fontsApi.load('700 16px "UDKakugo_SmallPr6-B"'),
-        fontsApi.load('400 16px "UDKakugoSmallPr6-B"'),
-        fontsApi.load('400 16px "HummingStd-E"'),
-      ];
-      void Promise.allSettled(loads).then(() => {
-        if (typeof window !== 'undefined') {
-          (window as unknown as Record<string, unknown>).__SCZH_FONTS_READY__ = true;
-          if (typeof CustomEvent === 'function') {
-            window.dispatchEvent(new CustomEvent(SCZH_FONTS_READY_EVENT));
-          }
-        }
-      });
+      scheduleFontWarmup(fontsApi, 0);
     }
 
-    const detail = [heitiUrl ? 'heiti' : '', yuantiUrl ? 'yuanti' : ''].filter(Boolean).join('+');
+    const detail = [heitiUrls.length > 0 ? 'heiti' : '', yuantiUrls.length > 0 ? 'yuanti' : '']
+      .filter(Boolean)
+      .join('+');
     ctx.diag.setHook('font', 'ok', detail);
     return { name: 'font', status: 'ok', detail };
   } catch (err) {
