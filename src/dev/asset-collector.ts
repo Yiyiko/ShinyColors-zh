@@ -820,6 +820,96 @@ export async function fetchGatewayCatalogSnapshot(
   }
 }
 
+const OBSERVED_OFFICIAL_CARD_PATH_RE =
+  /(?:gacha|statusMax|characterAlbums|userIdols|userSupportIdols)/i;
+
+const observedOfficialCards = new Map<string, OfficialStatusMaxCardMeta>();
+
+export function clearObservedOfficialCards(): void {
+  observedOfficialCards.clear();
+}
+
+export function getObservedOfficialCards(): OfficialStatusMaxCardMeta[] {
+  return Array.from(observedOfficialCards.values());
+}
+
+function mergeObservedCardMeta(next: OfficialStatusMaxCardMeta): void {
+  const prev = observedOfficialCards.get(next.cardId);
+  if (!prev) {
+    observedOfficialCards.set(next.cardId, next);
+    return;
+  }
+  const eventMap = new Map<string, { eventId: string; title: string }>();
+  for (const ev of prev.events) eventMap.set(ev.eventId, ev);
+  for (const ev of next.events) {
+    const old = eventMap.get(ev.eventId);
+    eventMap.set(ev.eventId, {
+      eventId: ev.eventId,
+      title: ev.title || old?.title || '',
+    });
+  }
+  observedOfficialCards.set(next.cardId, {
+    cardId: next.cardId,
+    isProduce: next.isProduce,
+    cardHash: next.cardHash || prev.cardHash,
+    cardName: next.cardName || prev.cardName,
+    events: Array.from(eventMap.values()),
+  });
+}
+
+/**
+ * Passively extracts already-released P/S card metadata (`id`, `hash`, `name`, story events)
+ * from normal in-game API responses (gacha, card preview statusMax, album, etc.).
+ * Zero extra API calls and zero risk of triggering official error code 1180 on unreleased cards.
+ */
+export function recordObservedOfficialCardsFromApi(reqPath: string, body: unknown): number {
+  if (!body || typeof body !== 'object') return 0;
+  if (reqPath && !OBSERVED_OFFICIAL_CARD_PATH_RE.test(reqPath)) return 0;
+
+  let found = 0;
+  let visitedCount = 0;
+  const seen = new WeakSet<object>();
+
+  const walk = (node: unknown, depth: number): void => {
+    if (!node || typeof node !== 'object' || depth > 5 || visitedCount >= 400) return;
+    if (seen.has(node)) return;
+    seen.add(node);
+    visitedCount += 1;
+
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (visitedCount >= 400) break;
+        walk(item, depth + 1);
+      }
+      return;
+    }
+
+    const rec = node as Record<string, unknown>;
+    const rawId = typeof rec.id === 'string' || typeof rec.id === 'number' ? String(rec.id).trim() : '';
+    const rawHash = typeof rec.hash === 'string' ? rec.hash.trim() : '';
+
+    if (/^[12]\d{9}$/.test(rawId) && /^[a-f0-9]{16,64}$/i.test(rawHash)) {
+      const isProduce = rawId[0] === '1';
+      const meta = extractCardMetaFromStatusMax(rec, isProduce, rawId);
+      if (meta && meta.cardHash) {
+        mergeObservedCardMeta(meta);
+        found += 1;
+      }
+    }
+
+    for (const key of Object.keys(rec)) {
+      if (visitedCount >= 400) break;
+      const child = rec[key];
+      if (child && typeof child === 'object') {
+        walk(child, depth + 1);
+      }
+    }
+  };
+
+  walk(body, 0);
+  return found;
+}
+
 export function extractCardMetaFromStatusMax(
   response: unknown,
   isProduce: boolean,
@@ -1698,8 +1788,9 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     opts.onLog?.('warn', '拉取自有网关 /catalog 失败，将跳过 ASSET_MAP 全量差集比对');
   }
 
-  // 1. Primary source: 100% official in-memory ASSET_MAP diff against our R2 catalog
-  const officialCandidates: OfficialNewCardCandidate[] =
+  // 1. Read-only ASSET_MAP diff (informational only — NEVER blind-query API_CLIENT statusMax
+  //    on unverified ASSET_MAP IDs because preloaded unreleased cards trigger official error 1180!)
+  const assetMapDiff: OfficialNewCardCandidate[] =
     catalogSnap.loaded && opts.assetMap && typeof opts.assetMap.getUrls === 'function'
       ? selectOfficialNewCardCandidates({
           discovered: discoverCardIdsFromUrls(opts.assetMap.getUrls()),
@@ -1709,17 +1800,29 @@ export async function syncRecentOfficialCardsToGateway(opts: {
         })
       : [];
 
-  if (officialCandidates.length > 0) {
-    const radarMatched = officialCandidates.filter((c) => c.matchedRadar).length;
+  // 2. Safe primary source: live already-released cards passively observed from in-game API responses
+  //    (gacha / card preview statusMax / album — zero extra sensitive API requests, zero 1180 risk!)
+  const observedCards = getObservedOfficialCards()
+    .filter((c) => !catalogSnap.loaded || !catalogSnap.existingCardIds.has(c.cardId))
+    .slice(0, opts.officialLimit ?? 20);
+
+  if (observedCards.length > 0) {
     opts.onLog?.(
       'info',
-      `纯官服 ASSET_MAP 比对发现 ${officialCandidates.length} 张未入库新卡${radarMatched > 0 ? `（含 ${radarMatched} 张命中本次新剧情雷达角色）` : ''}`,
+      `已无感捕获 ${observedCards.length} 张游戏内已开池新卡元数据（免主动探测，零 1180 风险）`,
+    );
+  }
+  if (assetMapDiff.length > 0) {
+    const radarMatched = assetMapDiff.filter((c) => c.matchedRadar).length;
+    opts.onLog?.(
+      'info',
+      `官服 ASSET_MAP 检测到 ${assetMapDiff.length} 张未入库卡${radarMatched > 0 ? `（含 ${radarMatched} 张匹配雷达角色）` : ''}；为防未开池预载卡触发官服 1180 弹窗，不主动盲查接口——点进游戏抽卡/新卡详情页即可自动捕获。`,
     );
   } else if (catalogSnap.loaded) {
     opts.onLog?.('info', '纯官服 ASSET_MAP 与 R2 目录比对无新增未入库卡片');
   }
 
-  // 2. Optional non-fatal supplement: api.shinycolors.moe/info/recentUpdate
+  // 3. Optional non-fatal supplement: api.shinycolors.moe/info/recentUpdate
   let datasiteCards: RecentCardItem[] = [];
   if (!opts.signal?.aborted) {
     opts.onLog?.('info', '正在拉取辅助资料站近期卡片补充元数据 (api.shinycolors.moe，可选)...');
@@ -1742,7 +1845,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     } catch (err) {
       opts.onLog?.(
         'warn',
-        `资料站 recentUpdate 暂不可达（${err instanceof Error ? err.message : String(err)}），继续纯官服直采`,
+        `资料站 recentUpdate 暂不可达（${err instanceof Error ? err.message : String(err)}），继续直采`,
       );
     }
   }
@@ -1757,22 +1860,24 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     enzaId: string;
     isProduce: boolean;
     rawType: string;
-    source: 'official' | 'datasite';
+    source: 'observed' | 'datasite';
+    observed?: OfficialStatusMaxCardMeta;
     datasite?: RecentCardItem;
   }
 
   const tasks: UnifiedCardTask[] = [];
   const seenCardIds = new Set<string>();
 
-  for (const cand of officialCandidates) {
-    if (seenCardIds.has(cand.enzaId)) continue;
-    seenCardIds.add(cand.enzaId);
-    const ds = datasiteById.get(cand.enzaId);
+  for (const obs of observedCards) {
+    if (seenCardIds.has(obs.cardId)) continue;
+    seenCardIds.add(obs.cardId);
+    const ds = datasiteById.get(obs.cardId);
     tasks.push({
-      enzaId: cand.enzaId,
-      isProduce: cand.isProduce,
-      rawType: ds?.cardType || (cand.isProduce ? 'P_OFFICIAL' : 'S_OFFICIAL'),
-      source: 'official',
+      enzaId: obs.cardId,
+      isProduce: obs.isProduce,
+      rawType: ds?.cardType || (obs.isProduce ? 'P_LIVE' : 'S_LIVE'),
+      source: 'observed',
+      observed: obs,
       datasite: ds,
     });
   }
@@ -1793,7 +1898,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     });
   }
 
-  opts.onLog?.('info', `本次待核验卡片共 ${tasks.length} 张（官服一手发现 ${officialCandidates.length} 张），开始逐卡直采...`);
+  opts.onLog?.('info', `本次待核验卡片共 ${tasks.length} 张（无感捕获 ${observedCards.length} 张），开始逐卡直采...`);
   const knownStories = buildKnownStorySet(opts.assetMap);
 
   const summary: OfficialCardSyncSummary = {
@@ -1811,51 +1916,27 @@ export async function syncRecentOfficialCardsToGateway(opts: {
 
   const catalogItems: CatalogUpsertItem[] = [];
   const win = getPageWindow();
-  let consecutiveStatusMaxMiss = 0;
-  let maintenanceAbortOfficial = false;
 
   for (const task of tasks) {
     if (opts.signal?.aborted) break;
-    const { enzaId, isProduce, rawType, source, datasite } = task;
-    if (source === 'official' && !datasite && maintenanceAbortOfficial) {
-      continue;
-    }
+    const { enzaId, isProduce, rawType, source, observed, datasite } = task;
 
     summary.checkedCards += 1;
-    let cardHash = String(datasite?.cardHash || '').trim();
-    let statusMaxMeta: OfficialStatusMaxCardMeta | null = null;
+    let cardHash = String(observed?.cardHash || datasite?.cardHash || '').trim();
+    let statusMaxMeta: OfficialStatusMaxCardMeta | null = observed ?? null;
 
-    if ((source === 'official' || !cardHash) && opts.apiClient) {
-      statusMaxMeta = await fetchCardMetaFromStatusMax(opts.apiClient, isProduce, enzaId);
-      if (statusMaxMeta?.cardHash) {
-        cardHash = statusMaxMeta.cardHash;
-        consecutiveStatusMaxMiss = 0;
+    // Only call statusMax when a card is ALREADY confirmed released (observed live or on datasite)
+    // AND missing cardHash/events — never blind-probe unreleased ASSET_MAP IDs!
+    if ((!cardHash || (source === 'observed' && statusMaxMeta && statusMaxMeta.events.length === 0)) && opts.apiClient) {
+      const fetched = await fetchCardMetaFromStatusMax(opts.apiClient, isProduce, enzaId);
+      if (fetched?.cardHash) {
+        cardHash = fetched.cardHash;
+        statusMaxMeta = fetched;
         opts.onLog?.(
           'info',
-          `官服 statusMax 命中 ${enzaId}${statusMaxMeta.cardName ? ` ${statusMaxMeta.cardName}` : ''}（话数 ${statusMaxMeta.events.length}）`,
+          `通过官服 statusMax 补齐已开池卡 ${enzaId}${fetched.cardName ? ` ${fetched.cardName}` : ''}（话数 ${fetched.events.length}）`,
         );
-      } else if (source === 'official' && !datasite) {
-        consecutiveStatusMaxMiss += 1;
-        opts.onLog?.(
-          'warn',
-          `官服新卡 ${enzaId} 暂无法通过 statusMax 获取 cardHash（游戏可能处于维护中或接口未就绪）`,
-        );
-        if (consecutiveStatusMaxMiss >= 3) {
-          maintenanceAbortOfficial = true;
-          opts.onLog?.(
-            'warn',
-            '连续 3 张官服新卡无法访问 statusMax，判定官服接口当前不可用（如维护中），已暂停其余新卡查询并继续尝试直采雷达剧情。',
-          );
-        }
-        continue;
       }
-    } else if (source === 'official' && !opts.apiClient && !cardHash) {
-      opts.onLog?.(
-        'warn',
-        `官服新卡 ${enzaId} 需要 API_CLIENT 查询 statusMax（维护页下游戏接口模块尚未初始化，请开服后重试）`,
-      );
-      maintenanceAbortOfficial = true;
-      continue;
     }
 
     const label = statusMaxMeta?.cardName || datasite?.cardName || enzaId;
@@ -2018,7 +2099,7 @@ export async function syncRecentOfficialCardsToGateway(opts: {
       }
     }
 
-    if (resolvedCardName || comms.length > 0 || (source === 'official' && cardHash)) {
+    if (resolvedCardName || comms.length > 0 || (source === 'observed' && cardHash)) {
       const thumb = isProduce
         ? `images/content/idols/icon/${enzaId}.png`
         : `images/content/support_idols/icon/${enzaId}.png`;

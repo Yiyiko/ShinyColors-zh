@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRadarCatalogUpsertItems,
+  clearObservedOfficialCards,
   deriveCharacterIdFromCardId,
   discoverCardIdsFromUrls,
   discoverWhisperAssetsFromUrls,
   extractCardMetaFromStatusMax,
   extractWhisperMetaFromStatusMax,
+  getObservedOfficialCards,
   guessAudioContentType,
   isLikelyAudioBuffer,
+  recordObservedOfficialCardsFromApi,
   selectOfficialNewCardCandidates,
 } from '../src/dev/asset-collector';
 
@@ -251,5 +254,51 @@ describe('whisper voice asset discovery', () => {
         },
       },
     ]);
+  });
+
+  it('passively captures already-released P/S card hashes and merges events from gacha & statusMax responses', () => {
+    clearObservedOfficialCards();
+    // Unrelated route should be ignored
+    expect(
+      recordObservedOfficialCardsFromApi('myPage', {
+        idol: { id: '1040010320', hash: '0123456789abcdef0123456789abcdef', name: 'ignored' },
+      }),
+    ).toBe(0);
+
+    // Gacha response provides live card id + hash + name (no events yet)
+    expect(
+      recordObservedOfficialCardsFromApi('gachas/1234', {
+        pickupIdols: [
+          {
+            id: '2040140260',
+            hash: 'abcdef0123456789abcdef0123456789',
+            name: '【新卡测试】大崎 甘奈',
+          },
+        ],
+      }),
+    ).toBe(1);
+
+    // Subsequent statusMax enriches the same observed card with story events
+    expect(
+      recordObservedOfficialCardsFromApi('userSupportIdols/statusMax', {
+        supportIdol: {
+          id: '2040140260',
+          hash: 'abcdef0123456789abcdef0123456789',
+          name: '【新卡测试】大崎 甘奈',
+          produceSupportIdolEvents: [{ id: '301402901', title: 'はじまり' }],
+        },
+      }),
+    ).toBe(1);
+
+    const list = getObservedOfficialCards();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toEqual({
+      cardId: '2040140260',
+      isProduce: false,
+      cardHash: 'abcdef0123456789abcdef0123456789',
+      cardName: '【新卡测试】大崎 甘奈',
+      events: [{ eventId: '301402901', title: 'はじまり' }],
+    });
+    clearObservedOfficialCards();
   });
 });

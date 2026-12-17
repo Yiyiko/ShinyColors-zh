@@ -3,6 +3,7 @@ import { normalizeLookupText } from '../core/normalize';
 import { translateSpeaker } from '../core/story-matcher';
 import type { TemplateTextMatcher } from '../core/template-matcher';
 import type { DataRepository } from '../data/repository';
+import { recordObservedOfficialCardsFromApi } from '../dev/asset-collector';
 import type { StoryEditorStore } from '../dev/story-editor';
 import type { RuntimeTranslator } from '../translate';
 import type { HookContext, HookInstallResult } from './types';
@@ -1782,6 +1783,7 @@ export function installApiHook(
       try {
         const body = (res as { body?: unknown } | null)?.body;
         if (body) {
+          recordObservedOfficialCardsFromApi(reqPath, body);
           await router.dispatch(method, reqPath, body);
         }
       } catch (err) {
