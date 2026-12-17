@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildRadarCatalogUpsertItems,
+  deriveCharacterIdFromCardId,
+  discoverCardIdsFromUrls,
   discoverWhisperAssetsFromUrls,
   extractCardMetaFromStatusMax,
   extractWhisperMetaFromStatusMax,
   guessAudioContentType,
   isLikelyAudioBuffer,
+  selectOfficialNewCardCandidates,
 } from '../src/dev/asset-collector';
 
 describe('whisper voice asset discovery', () => {
@@ -134,5 +138,118 @@ describe('whisper voice asset discovery', () => {
     );
     expect(sMeta?.cardHash).toBe('ff00ee11');
     expect(sMeta?.events).toHaveLength(1);
+  });
+
+  it('discovers P/S card IDs directly from official ASSET_MAP URLs without third-party APIs', () => {
+    const urls = [
+      'https://cdn.example/images/content/idols/icon/1040010310.webp?v=1',
+      'images/content/idols/card/1040010310.jpg',
+      'movies/idols/card/1040040250.mp4',
+      'images/content/support_idols/card/2040210250.jpg',
+      'sounds/voice/whisper/2040240170/204024017001.m4a',
+      'images/content/game_event/banner/00180.png',
+      'json/produce_events/200103101.json',
+    ];
+
+    const discovered = discoverCardIdsFromUrls(urls);
+    expect(discovered.produceIds).toEqual(['1040010310', '1040040250']);
+    expect(discovered.supportIds).toEqual(['2040210250', '2040240170']);
+    expect(deriveCharacterIdFromCardId('1040010310')).toBe('1');
+    expect(deriveCharacterIdFromCardId('2040240170')).toBe('24');
+    expect(deriveCharacterIdFromCardId('invalid')).toBeUndefined();
+  });
+
+  it('prioritizes missing official cards matching radar new stories over older or promo cards', () => {
+    const selected = selectOfficialNewCardCandidates({
+      discovered: {
+        produceIds: ['1040010310', '1040040250', '1940010020', '1040020100'],
+        supportIds: ['2040210250', '2040210240'],
+      },
+      existingCardIds: new Set(['2040210240']),
+      radarNewEntries: [
+        {
+          path: 'produce_events/200402501.json',
+          category: 'produce_events',
+          storyId: '200402501',
+          characterId: '004',
+          characterName: '月冈恋钟',
+          cardType: 'Produce',
+          cardSequence: '025',
+          storySequence: '01',
+        },
+        {
+          path: 'produce_events/302102501.json',
+          category: 'produce_events',
+          storyId: '302102501',
+          characterId: '021',
+          characterName: '樋口圆香',
+          cardType: 'Support',
+          cardSequence: '025',
+          storySequence: '01',
+        },
+      ],
+      limit: 10,
+    });
+
+    expect(selected.map((c) => c.enzaId)).toEqual([
+      '2040210250',
+      '1040040250',
+      '1040010310',
+      '1040020100',
+      '1940010020',
+    ]);
+    expect(selected[0].matchedRadar).toBe(true);
+    expect(selected[1].matchedRadar).toBe(true);
+    expect(selected[2].matchedRadar).toBe(false);
+  });
+
+  it('builds R2 catalog upsert items for new radar gameEvents and specialEvents only', () => {
+    const items = buildRadarCatalogUpsertItems({
+      readyPaths: [
+        'game_event_communications/400110502.json',
+        'game_event_communications/400110501.json',
+        'game_event_communications/400110001.json', // already in catalog
+        'special_communications/490290099.json',
+        'produce_events/200402501.json', // card event, handled by card upsert
+      ],
+      existingStoryPaths: new Set(['game_event_communications/400110001.json']),
+      nowUnix: 1797480000,
+    });
+
+    expect(items).toEqual([
+      {
+        group: 'gameEvents',
+        entry: {
+          openAt: 1797480000,
+          name: '活动剧情 #4001105',
+          communications: [
+            {
+              name: 'オープニング',
+              title: 'Episode 01',
+              jsonPath: 'game_event_communications/400110501.json',
+            },
+            {
+              name: '第1話',
+              title: 'Episode 02',
+              jsonPath: 'game_event_communications/400110502.json',
+            },
+          ],
+        },
+      },
+      {
+        group: 'specialEvents',
+        entry: {
+          openAt: 1797480000,
+          name: '特别剧情 #490290099',
+          communications: [
+            {
+              name: '490290099',
+              title: '490290099',
+              jsonPath: 'special_communications/490290099.json',
+            },
+          ],
+        },
+      },
+    ]);
   });
 });

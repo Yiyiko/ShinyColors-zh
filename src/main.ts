@@ -356,12 +356,15 @@ async function bootstrap(): Promise<void> {
           }
         }
 
+        const radar = !signal.aborted ? (lastRadarResult ?? (await runStoryRadarScan())) : null;
+
         const cardRes = await syncRecentOfficialCardsToGateway({
           assetMap,
           requireFn: capturedRequireFn as never,
           apiClient: ensureApiClient(),
           rawScenarioLoad: rawScenarioLoadFn,
           scenarioModule: rawScenarioModule,
+          radarNewEntries: radar?.newSinceBaseline,
           cfg,
           signal,
           onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
@@ -382,16 +385,27 @@ async function bootstrap(): Promise<void> {
 
         let radarUploaded = 0;
         if (!signal.aborted) {
-          const radar = lastRadarResult ?? (await runStoryRadarScan());
-          if (radar && rawScenarioLoadFn) {
+          if (radar && (rawScenarioLoadFn || assetMap)) {
+            const hasNewDelta = radar.newSinceBaseline.length > 0;
             const candidates = (
-              radar.newSinceBaseline.length > 0 ? radar.newSinceBaseline : radar.uncoveredStories
+              hasNewDelta ? radar.newSinceBaseline : radar.uncoveredStories
             ).map((x) => x.path);
+            const radarLimit = hasNewDelta ? 80 : 25;
             if (candidates.length > 0) {
-              directCollectPanel.appendLog(
-                'info',
-                `开始直采雷达候选剧情（最多 15 话 / 共 ${candidates.length} 话）...`,
-              );
+              if (hasNewDelta) {
+                const breakdown = Object.entries(radar.newByCategory)
+                  .map(([k, v]) => `${k}: ${v}`)
+                  .join('｜');
+                directCollectPanel.appendLog(
+                  'info',
+                  `开始全量直采本次雷达新增剧情（共 ${candidates.length} 话${breakdown ? `：${breakdown}` : ''}）...`,
+                );
+              } else {
+                directCollectPanel.appendLog(
+                  'info',
+                  `开始直采雷达未覆盖候选剧情（最多 ${radarLimit} 话 / 共 ${candidates.length} 话）...`,
+                );
+              }
               const radarRes = await syncOfficialStoriesToGateway({
                 paths: candidates,
                 assetMap,
@@ -399,7 +413,10 @@ async function bootstrap(): Promise<void> {
                 rawScenarioLoad: rawScenarioLoadFn,
                 scenarioModule: rawScenarioModule,
                 cfg,
-                limit: 15,
+                limit: radarLimit,
+                existingStoryPaths: cardRes.catalogSnapshot?.loaded
+                  ? cardRes.catalogSnapshot.existingStoryPaths
+                  : undefined,
                 signal,
                 onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
                 onProgress: (msg, done = 0, total = 1) => {
@@ -409,6 +426,7 @@ async function bootstrap(): Promise<void> {
               });
               radarUploaded = radarRes.uploaded;
               liveStats.uploadedStories = curUploaded + cardRes.uploadedStories + radarUploaded;
+              liveStats.upsertedCatalog = cardRes.upsertedCatalogEntries + radarRes.upsertedCatalogEntries;
               liveStats.skipped += radarRes.skipped;
               liveStats.failed += radarRes.failed;
               syncStats();

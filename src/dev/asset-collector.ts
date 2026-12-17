@@ -1,6 +1,7 @@
 import { getPageWindow } from '../boot/page-window';
 import type { WebpackRequire } from '../boot/capture-require';
 import type { CapturedStorySnapshot } from './story-editor';
+import type { RadarStoryEntry } from './story-radar';
 
 export const ASSET_GATEWAY_URL_KEY = 'sczh:assetGatewayUrl';
 export const ASSET_GATEWAY_TOKEN_KEY = 'sczh:assetGatewayToken';
@@ -54,6 +55,29 @@ export interface OfficialStoryBatchSummary {
   uploaded: number;
   skipped: number;
   failed: number;
+  upsertedCatalogEntries: number;
+}
+
+export interface DiscoveredOfficialCards {
+  produceIds: string[];
+  supportIds: string[];
+}
+
+export interface OfficialNewCardCandidate {
+  enzaId: string;
+  isProduce: boolean;
+  matchedRadar: boolean;
+}
+
+export interface GatewayCatalogSnapshot {
+  loaded: boolean;
+  existingCardIds: Set<string>;
+  existingStoryPaths: Set<string>;
+}
+
+export interface CatalogUpsertItem {
+  group: 'produceIdolEvents' | 'supportIdolEvents' | 'gameEvents' | 'specialEvents' | 'characterEvents';
+  entry: Record<string, unknown>;
 }
 
 export type CollectLogLevel = 'info' | 'ok' | 'skip' | 'warn' | 'err';
@@ -566,6 +590,234 @@ export function discoverWhisperAssetsInAssetMap(
     return { byCard: new Map(), totalTracks: 0, diagnosticSamples: [] };
   }
   return discoverWhisperAssetsFromUrls(urls, filterSupportIdolId);
+}
+
+export function deriveCharacterIdFromCardId(cardId: string): string | undefined {
+  if (!/^[12]\d{9}$/.test(cardId)) return undefined;
+  const num = Number(cardId.slice(3, 6));
+  if (!Number.isFinite(num) || num <= 0 || num > 99) return undefined;
+  return String(num);
+}
+
+/**
+ * Pure scanner: extracts all P-card (`1xxxxxxxxx`) and S-card (`2xxxxxxxxx`) IDs
+ * directly from official in-memory `ASSET_MAP.getUrls()`, requiring zero third-party APIs.
+ */
+export function discoverCardIdsFromUrls(urls: readonly unknown[]): DiscoveredOfficialCards {
+  const produceSet = new Set<string>();
+  const supportSet = new Set<string>();
+
+  for (const raw of urls) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const cleaned = raw.replace(/\\/g, '/').replace(/[?#].*$/, '');
+
+    const pMatch = cleaned.match(
+      /(?:^|\/)(?:images\/content\/idols\/(?:icon|card|fes_card|sd|stand)\/|movies\/idols\/card\/)(1\d{9})(?:\.[a-z0-9]+)$/i,
+    );
+    if (pMatch) {
+      produceSet.add(pMatch[1]);
+      continue;
+    }
+
+    const sMatch =
+      cleaned.match(/(?:^|\/)images\/content\/support_idols\/(?:icon|card)\/(2\d{9})(?:\.[a-z0-9]+)$/i) ??
+      cleaned.match(/(?:^|\/)sounds\/voice\/whisper\/(2\d{9})\//i);
+    if (sMatch) {
+      supportSet.add(sMatch[1]);
+    }
+  }
+
+  return {
+    produceIds: Array.from(produceSet).sort(),
+    supportIds: Array.from(supportSet).sort(),
+  };
+}
+
+/**
+ * Pure selector: diffs official `ASSET_MAP` card IDs against cards already registered in
+ * our R2 `/catalog`, prioritizing cards matching newly detected Story Radar entries and
+ * newest card sequence numbers.
+ */
+export function selectOfficialNewCardCandidates(params: {
+  discovered: DiscoveredOfficialCards;
+  existingCardIds: ReadonlySet<string>;
+  radarNewEntries?: readonly RadarStoryEntry[];
+  limit?: number;
+}): OfficialNewCardCandidate[] {
+  const hotKeys = new Set<string>();
+  for (const entry of params.radarNewEntries ?? []) {
+    if (entry.category !== 'produce_events' || !entry.cardType || !entry.characterId) continue;
+    const charNum = String(Number(entry.characterId));
+    if (charNum && charNum !== 'NaN') {
+      hotKeys.add(`${entry.cardType}:${charNum}`);
+    }
+  }
+
+  const candidates: Array<OfficialNewCardCandidate & { tier: number; seq: number }> = [];
+  const pushCard = (enzaId: string, isProduce: boolean) => {
+    if (params.existingCardIds.has(enzaId)) return;
+    const charId = deriveCharacterIdFromCardId(enzaId);
+    const isPromo = enzaId[1] === '9';
+    const key = charId ? `${isProduce ? 'Produce' : 'Support'}:${charId}` : '';
+    const matchedRadar = Boolean(key && hotKeys.has(key));
+    const tier = matchedRadar && !isPromo ? 0 : !isPromo ? 1 : matchedRadar ? 2 : 3;
+    const seq = Number(enzaId.slice(6, 9)) || 0;
+    candidates.push({ enzaId, isProduce, matchedRadar, tier, seq });
+  };
+
+  for (const id of params.discovered.produceIds) pushCard(id, true);
+  for (const id of params.discovered.supportIds) pushCard(id, false);
+
+  candidates.sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    if (a.seq !== b.seq) return b.seq - a.seq;
+    return b.enzaId.localeCompare(a.enzaId);
+  });
+
+  const cap = Math.max(1, params.limit ?? 20);
+  return candidates.slice(0, cap).map(({ enzaId, isProduce, matchedRadar }) => ({
+    enzaId,
+    isProduce,
+    matchedRadar,
+  }));
+}
+
+/**
+ * Pure builder: groups newly collected radar event/special story paths that are absent
+ * from our R2 `/catalog` into `/api/catalog/upsert` payloads so Studio displays them immediately.
+ */
+export function buildRadarCatalogUpsertItems(params: {
+  readyPaths: readonly string[];
+  existingStoryPaths: ReadonlySet<string>;
+  nowUnix?: number;
+}): CatalogUpsertItem[] {
+  const nowUnix = params.nowUnix ?? Math.floor(Date.now() / 1000);
+  const gameEventGroups = new Map<string, Array<{ epNum: number; path: string }>>();
+  const specialPaths: Array<{ storyId: string; path: string }> = [];
+
+  for (const raw of params.readyPaths) {
+    const clean = raw
+      .trim()
+      .replace(/^\/+/, '')
+      .replace(/^assets\/json\//, '')
+      .replace(/^json\//, '');
+    if (!clean || params.existingStoryPaths.has(clean.toLowerCase())) continue;
+
+    const eventMatch = clean.match(/^game_event_communications\/(\d{7})(\d{2})\.json$/i);
+    if (eventMatch) {
+      const prefix = eventMatch[1];
+      const epNum = Number(eventMatch[2]);
+      const list = gameEventGroups.get(prefix) ?? [];
+      if (!list.some((x) => x.path === clean)) {
+        list.push({ epNum, path: clean });
+        gameEventGroups.set(prefix, list);
+      }
+      continue;
+    }
+
+    const specialMatch = clean.match(/^special_communications\/([a-z0-9_-]+)\.json$/i);
+    if (specialMatch) {
+      specialPaths.push({ storyId: specialMatch[1], path: clean });
+    }
+  }
+
+  const items: CatalogUpsertItem[] = [];
+
+  for (const [prefix, eps] of Array.from(gameEventGroups.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
+    eps.sort((a, b) => a.epNum - b.epNum || a.path.localeCompare(b.path));
+    const communications = eps.map((ep, idx) => ({
+      name: ep.epNum === 1 || idx === 0 ? 'オープニング' : `第${ep.epNum - 1}話`,
+      title: `Episode ${String(ep.epNum).padStart(2, '0')}`,
+      jsonPath: ep.path,
+    }));
+    items.push({
+      group: 'gameEvents',
+      entry: {
+        openAt: nowUnix,
+        name: `活动剧情 #${prefix}`,
+        communications,
+      },
+    });
+  }
+
+  for (const sp of specialPaths.sort((a, b) => a.path.localeCompare(b.path))) {
+    items.push({
+      group: 'specialEvents',
+      entry: {
+        openAt: nowUnix,
+        name: `特别剧情 #${sp.storyId}`,
+        communications: [
+          {
+            name: sp.storyId,
+            title: sp.storyId,
+            jsonPath: sp.path,
+          },
+        ],
+      },
+    });
+  }
+
+  return items;
+}
+
+export async function fetchGatewayCatalogSnapshot(
+  gatewayUrl: string,
+  signal?: AbortSignal,
+): Promise<GatewayCatalogSnapshot> {
+  const existingCardIds = new Set<string>();
+  const existingStoryPaths = new Set<string>();
+  try {
+    const res = await gmRequest({
+      method: 'GET',
+      url: `${gatewayUrl}/catalog?_=${Date.now()}`,
+      headers: { 'Cache-Control': 'no-cache' },
+      timeout: 12_000,
+      signal,
+    });
+    if (res.status !== 200) {
+      return { loaded: false, existingCardIds, existingStoryPaths };
+    }
+    const parsed = JSON.parse(res.responseText) as Record<string, unknown>;
+    const groups = [
+      'produceIdolEvents',
+      'supportIdolEvents',
+      'gameEvents',
+      'specialEvents',
+      'characterEvents',
+    ];
+    for (const group of groups) {
+      const entries = parsed[group];
+      if (!Array.isArray(entries)) continue;
+      for (const rawEntry of entries) {
+        if (!rawEntry || typeof rawEntry !== 'object') continue;
+        const entry = rawEntry as Record<string, unknown>;
+        const thumb = typeof entry.thumb === 'string' ? entry.thumb : '';
+        const cardMatch = thumb.match(/(?:^|\/)(?:idols|support_idols)\/icon\/([12]\d{9})\.[a-z0-9]+$/i);
+        if (cardMatch) existingCardIds.add(cardMatch[1]);
+        const comms = entry.communications;
+        if (Array.isArray(comms)) {
+          for (const rawComm of comms) {
+            if (!rawComm || typeof rawComm !== 'object') continue;
+            const jp = typeof (rawComm as Record<string, unknown>).jsonPath === 'string'
+              ? ((rawComm as Record<string, unknown>).jsonPath as string)
+              : '';
+            const norm = jp
+              .trim()
+              .replace(/^\/+/, '')
+              .replace(/^assets\/json\//, '')
+              .replace(/^json\//, '')
+              .toLowerCase();
+            if (norm) existingStoryPaths.add(norm);
+          }
+        }
+      }
+    }
+    return { loaded: true, existingCardIds, existingStoryPaths };
+  } catch {
+    return { loaded: false, existingCardIds, existingStoryPaths };
+  }
 }
 
 export function extractCardMetaFromStatusMax(
@@ -1179,7 +1431,8 @@ async function fetchRawOfficialStoryJson(opts: {
     try {
       const resp = await fetchWithTimeout(win, officialUrl, 8_000, opts.signal);
       if (!resp.ok) {
-        opts.onLog?.('warn', `剧情 ${clean} 官服 HTTP ${resp.status}`);
+        const hint = resp.status === 403 || resp.status === 404 ? '（官服维护期可能尚未放行该 CDN 文件）' : '';
+        opts.onLog?.('warn', `剧情 ${clean} 官服 HTTP ${resp.status}${hint}`);
         return null;
       }
       verifiedExists = true;
@@ -1288,7 +1541,8 @@ async function uploadStoryJsonIfMissing(opts: {
 
 /**
  * Pulls and decrypts missing official scenario JSONs for a batch of story paths (e.g. from Story Radar)
- * safely with AbortSignal cancellation, per-step logs, and strict timeouts.
+ * safely with AbortSignal cancellation, per-step logs, strict timeouts, and automatic R2 catalog registration
+ * for newly discovered event/special stories.
  */
 export async function syncOfficialStoriesToGateway(opts: {
   paths: readonly string[];
@@ -1298,6 +1552,8 @@ export async function syncOfficialStoriesToGateway(opts: {
   scenarioModule?: ScenarioModuleLike | null;
   cfg?: AssetGatewayConfig;
   limit?: number;
+  registerCatalog?: boolean;
+  existingStoryPaths?: ReadonlySet<string>;
   signal?: AbortSignal;
   onLog?: (level: CollectLogLevel, text: string) => void;
   onProgress?: (msg: string, done?: number, total?: number) => void;
@@ -1308,13 +1564,15 @@ export async function syncOfficialStoriesToGateway(opts: {
   }
 
   const knownStories = buildKnownStorySet(opts.assetMap);
-  const unique = Array.from(new Set(opts.paths.filter(Boolean))).slice(0, opts.limit ?? 15);
+  const unique = Array.from(new Set(opts.paths.filter(Boolean))).slice(0, opts.limit ?? 80);
   const summary: OfficialStoryBatchSummary = {
     checked: 0,
     uploaded: 0,
     skipped: 0,
     failed: 0,
+    upsertedCatalogEntries: 0,
   };
+  const readyPaths: string[] = [];
 
   for (const storyPath of unique) {
     if (opts.signal?.aborted) break;
@@ -1334,9 +1592,11 @@ export async function syncOfficialStoriesToGateway(opts: {
       });
       if (outcome === 'uploaded') {
         summary.uploaded += 1;
+        readyPaths.push(storyPath);
         await sleepMs(150);
       } else if (outcome === 'skipped') {
         summary.skipped += 1;
+        readyPaths.push(storyPath);
       } else {
         summary.failed += 1;
       }
@@ -1346,12 +1606,66 @@ export async function syncOfficialStoriesToGateway(opts: {
     }
   }
 
+  if (!opts.signal?.aborted && summary.failed > 0 && summary.uploaded === 0) {
+    opts.onLog?.(
+      'warn',
+      `本次雷达有 ${summary.failed} 话拉取/解密未成功；若游戏当前处于维护中，官服通常会在开服前后才放行新剧情文件。`,
+    );
+  }
+
+  if (!opts.signal?.aborted && opts.registerCatalog !== false && readyPaths.length > 0) {
+    let existingStoryPaths = opts.existingStoryPaths;
+    if (!existingStoryPaths) {
+      const snap = await fetchGatewayCatalogSnapshot(cfg.url, opts.signal);
+      if (snap.loaded) existingStoryPaths = snap.existingStoryPaths;
+    }
+    if (existingStoryPaths) {
+      const radarCatalogItems = buildRadarCatalogUpsertItems({
+        readyPaths,
+        existingStoryPaths,
+      });
+      if (radarCatalogItems.length > 0) {
+        opts.onLog?.('info', `正在向 R2 自动登记 ${radarCatalogItems.length} 条雷达新活动/特别剧情目录...`);
+        const upsertRes = await gmRequest({
+          method: 'POST',
+          url: `${cfg.url}/api/catalog/upsert`,
+          headers: {
+            Authorization: `Bearer ${cfg.token}`,
+            'Content-Type': 'application/json',
+          },
+          data: JSON.stringify({ items: radarCatalogItems }),
+          timeout: 15_000,
+          signal: opts.signal,
+        });
+        if (upsertRes.status >= 200 && upsertRes.status < 300) {
+          let added = radarCatalogItems.length;
+          try {
+            const parsed = JSON.parse(upsertRes.responseText) as { added?: number };
+            if (typeof parsed.added === 'number') added = parsed.added;
+          } catch {
+            // Keep default
+          }
+          summary.upsertedCatalogEntries = added;
+          if (added > 0) {
+            opts.onLog?.('ok', `已自动登记 ${added} 条新活动/特别剧情目录到 R2`);
+          } else {
+            opts.onLog?.('skip', `雷达活动/特别剧情目录均已在 R2`);
+          }
+        } else {
+          opts.onLog?.('err', `雷达目录登记失败 (HTTP ${upsertRes.status})`);
+        }
+      }
+    }
+  }
+
   return summary;
 }
 
 /**
- * Fetches recent card metadata from api.shinycolors.moe, pulls official card artwork AND raw story JSONs
- * safely with real-time logging, strict timeouts, and AbortSignal cancellation.
+ * Discovers missing new cards directly from official in-memory `ASSET_MAP` vs our R2 `/catalog`
+ * (using official `API_CLIENT` statusMax for cardHash/name/events), with `api.shinycolors.moe`
+ * kept strictly as an optional non-fatal metadata supplement. Pulls official card artwork,
+ * dynamic intro MP4s, and raw decrypted story JSONs straight from official enza CDN.
  */
 export async function syncRecentOfficialCardsToGateway(opts: {
   assetMap: AssetMapLike | null;
@@ -1359,33 +1673,127 @@ export async function syncRecentOfficialCardsToGateway(opts: {
   apiClient?: ApiClientLike | null;
   rawScenarioLoad?: RawScenarioLoader | null;
   scenarioModule?: ScenarioModuleLike | null;
+  radarNewEntries?: readonly RadarStoryEntry[];
   cfg?: AssetGatewayConfig;
   limit?: number;
+  officialLimit?: number;
   signal?: AbortSignal;
   onLog?: (level: CollectLogLevel, text: string) => void;
   onProgress?: (msg: string, done?: number, total?: number) => void;
   onSummaryChange?: (summary: OfficialCardSyncSummary) => void;
-}): Promise<OfficialCardSyncSummary> {
+}): Promise<OfficialCardSyncSummary & { catalogSnapshot?: GatewayCatalogSnapshot }> {
   const cfg = opts.cfg ?? readAssetGatewayConfig();
   if (!cfg.token) {
     throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
   }
 
-  opts.onProgress?.('正在拉取最新卡片清单 (api.shinycolors.moe)...', 0, 1);
-  opts.onLog?.('info', '正在拉取最新卡片列表 (api.shinycolors.moe/info/recentUpdate)...');
-  const recentRes = await gmRequest({
-    method: 'GET',
-    url: `${DATASITE_API_ROOT}/info/recentUpdate`,
-    timeout: 12_000,
-    signal: opts.signal,
-  });
-  if (recentRes.status !== 200) {
-    throw new Error(`拉取 shinycolors.moe 最新卡片列表失败 (HTTP ${recentRes.status})`);
+  opts.onProgress?.('正在比对官服 ASSET_MAP 与自有 R2 目录...', 0, 1);
+  const catalogSnap = await fetchGatewayCatalogSnapshot(cfg.url, opts.signal);
+  if (catalogSnap.loaded) {
+    opts.onLog?.(
+      'info',
+      `已加载自有网关目录快照：已有卡片 ${catalogSnap.existingCardIds.size} 张｜剧情 ${catalogSnap.existingStoryPaths.size} 话`,
+    );
+  } else {
+    opts.onLog?.('warn', '拉取自有网关 /catalog 失败，将跳过 ASSET_MAP 全量差集比对');
   }
 
-  const recentRaw = JSON.parse(recentRes.responseText) as unknown;
-  const cards = (Array.isArray(recentRaw) ? recentRaw : []).slice(0, opts.limit ?? 8) as RecentCardItem[];
-  opts.onLog?.('info', `获取到 ${cards.length} 张最近更新卡片，开始逐卡核验...`);
+  // 1. Primary source: 100% official in-memory ASSET_MAP diff against our R2 catalog
+  const officialCandidates: OfficialNewCardCandidate[] =
+    catalogSnap.loaded && opts.assetMap && typeof opts.assetMap.getUrls === 'function'
+      ? selectOfficialNewCardCandidates({
+          discovered: discoverCardIdsFromUrls(opts.assetMap.getUrls()),
+          existingCardIds: catalogSnap.existingCardIds,
+          radarNewEntries: opts.radarNewEntries,
+          limit: opts.officialLimit ?? 20,
+        })
+      : [];
+
+  if (officialCandidates.length > 0) {
+    const radarMatched = officialCandidates.filter((c) => c.matchedRadar).length;
+    opts.onLog?.(
+      'info',
+      `纯官服 ASSET_MAP 比对发现 ${officialCandidates.length} 张未入库新卡${radarMatched > 0 ? `（含 ${radarMatched} 张命中本次新剧情雷达角色）` : ''}`,
+    );
+  } else if (catalogSnap.loaded) {
+    opts.onLog?.('info', '纯官服 ASSET_MAP 与 R2 目录比对无新增未入库卡片');
+  }
+
+  // 2. Optional non-fatal supplement: api.shinycolors.moe/info/recentUpdate
+  let datasiteCards: RecentCardItem[] = [];
+  if (!opts.signal?.aborted) {
+    opts.onLog?.('info', '正在拉取辅助资料站近期卡片补充元数据 (api.shinycolors.moe，可选)...');
+    try {
+      const recentRes = await gmRequest({
+        method: 'GET',
+        url: `${DATASITE_API_ROOT}/info/recentUpdate`,
+        timeout: 10_000,
+        signal: opts.signal,
+      });
+      if (recentRes.status === 200) {
+        const recentRaw = JSON.parse(recentRes.responseText) as unknown;
+        datasiteCards = (Array.isArray(recentRaw) ? recentRaw : []).slice(
+          0,
+          opts.limit ?? 8,
+        ) as RecentCardItem[];
+      } else {
+        opts.onLog?.('warn', `资料站 recentUpdate 返回 HTTP ${recentRes.status}，已跳过（不影响官服直采）`);
+      }
+    } catch (err) {
+      opts.onLog?.(
+        'warn',
+        `资料站 recentUpdate 暂不可达（${err instanceof Error ? err.message : String(err)}），继续纯官服直采`,
+      );
+    }
+  }
+
+  const datasiteById = new Map<string, RecentCardItem>();
+  for (const dc of datasiteCards) {
+    const id = String(dc.enzaId || '').trim();
+    if (/^[12]\d{9}$/.test(id)) datasiteById.set(id, dc);
+  }
+
+  interface UnifiedCardTask {
+    enzaId: string;
+    isProduce: boolean;
+    rawType: string;
+    source: 'official' | 'datasite';
+    datasite?: RecentCardItem;
+  }
+
+  const tasks: UnifiedCardTask[] = [];
+  const seenCardIds = new Set<string>();
+
+  for (const cand of officialCandidates) {
+    if (seenCardIds.has(cand.enzaId)) continue;
+    seenCardIds.add(cand.enzaId);
+    const ds = datasiteById.get(cand.enzaId);
+    tasks.push({
+      enzaId: cand.enzaId,
+      isProduce: cand.isProduce,
+      rawType: ds?.cardType || (cand.isProduce ? 'P_OFFICIAL' : 'S_OFFICIAL'),
+      source: 'official',
+      datasite: ds,
+    });
+  }
+
+  for (const dc of datasiteCards) {
+    const enzaId = String(dc.enzaId || '').trim();
+    const rawType = String(dc.cardType || '');
+    const isProduce = rawType.startsWith('P_');
+    const isSupport = rawType.startsWith('S_');
+    if ((!isProduce && !isSupport) || !/^\d{6,12}$/.test(enzaId) || seenCardIds.has(enzaId)) continue;
+    seenCardIds.add(enzaId);
+    tasks.push({
+      enzaId,
+      isProduce,
+      rawType,
+      source: 'datasite',
+      datasite: dc,
+    });
+  }
+
+  opts.onLog?.('info', `本次待核验卡片共 ${tasks.length} 张（官服一手发现 ${officialCandidates.length} 张），开始逐卡直采...`);
   const knownStories = buildKnownStorySet(opts.assetMap);
 
   const summary: OfficialCardSyncSummary = {
@@ -1401,31 +1809,58 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     failedCards: 0,
   };
 
-  const catalogItems: Array<{ group: string; entry: Record<string, unknown> }> = [];
+  const catalogItems: CatalogUpsertItem[] = [];
   const win = getPageWindow();
+  let consecutiveStatusMaxMiss = 0;
+  let maintenanceAbortOfficial = false;
 
-  for (const card of cards) {
+  for (const task of tasks) {
     if (opts.signal?.aborted) break;
-    const rawType = String(card.cardType || '');
-    const isProduce = rawType.startsWith('P_');
-    const isSupport = rawType.startsWith('S_');
-    const enzaId = String(card.enzaId || '').trim();
-    let cardHash = String(card.cardHash || '').trim();
-    if ((!isProduce && !isSupport) || !/^\d{6,12}$/.test(enzaId)) continue;
+    const { enzaId, isProduce, rawType, source, datasite } = task;
+    if (source === 'official' && !datasite && maintenanceAbortOfficial) {
+      continue;
+    }
 
     summary.checkedCards += 1;
+    let cardHash = String(datasite?.cardHash || '').trim();
     let statusMaxMeta: OfficialStatusMaxCardMeta | null = null;
-    if (!cardHash && opts.apiClient) {
+
+    if ((source === 'official' || !cardHash) && opts.apiClient) {
       statusMaxMeta = await fetchCardMetaFromStatusMax(opts.apiClient, isProduce, enzaId);
       if (statusMaxMeta?.cardHash) {
         cardHash = statusMaxMeta.cardHash;
-        opts.onLog?.('info', `通过官服 statusMax 补齐 ${enzaId} 的 cardHash`);
+        consecutiveStatusMaxMiss = 0;
+        opts.onLog?.(
+          'info',
+          `官服 statusMax 命中 ${enzaId}${statusMaxMeta.cardName ? ` ${statusMaxMeta.cardName}` : ''}（话数 ${statusMaxMeta.events.length}）`,
+        );
+      } else if (source === 'official' && !datasite) {
+        consecutiveStatusMaxMiss += 1;
+        opts.onLog?.(
+          'warn',
+          `官服新卡 ${enzaId} 暂无法通过 statusMax 获取 cardHash（游戏可能处于维护中或接口未就绪）`,
+        );
+        if (consecutiveStatusMaxMiss >= 3) {
+          maintenanceAbortOfficial = true;
+          opts.onLog?.(
+            'warn',
+            '连续 3 张官服新卡无法访问 statusMax，判定官服接口当前不可用（如维护中），已暂停其余新卡查询并继续尝试直采雷达剧情。',
+          );
+        }
+        continue;
       }
+    } else if (source === 'official' && !opts.apiClient && !cardHash) {
+      opts.onLog?.(
+        'warn',
+        `官服新卡 ${enzaId} 需要 API_CLIENT 查询 statusMax（维护页下游戏接口模块尚未初始化，请开服后重试）`,
+      );
+      maintenanceAbortOfficial = true;
+      continue;
     }
 
-    const label = statusMaxMeta?.cardName || card.cardName || enzaId;
-    opts.onProgress?.(`直采新卡 (${summary.checkedCards}/${cards.length}) ${label}`, summary.checkedCards, cards.length);
-    opts.onLog?.('info', `[${summary.checkedCards}/${cards.length}] 检查 ${rawType} ${label} (${enzaId})`);
+    const label = statusMaxMeta?.cardName || datasite?.cardName || enzaId;
+    opts.onProgress?.(`直采新卡 (${summary.checkedCards}/${tasks.length}) ${label}`, summary.checkedCards, tasks.length);
+    opts.onLog?.('info', `[${summary.checkedCards}/${tasks.length}] 检查 ${rawType} ${label} (${enzaId})`);
 
     const artRelPaths = isProduce
       ? [
@@ -1543,71 +1978,93 @@ export async function syncRecentOfficialCardsToGateway(opts: {
 
     if (opts.signal?.aborted) break;
 
-    // Fetch episode links for catalog registration AND safely pull raw decrypted story JSONs
-    if (card.cardUuid) {
+    // Build episode list: prefer official statusMax events first; fall back to datasite detail if needed
+    let comms: Array<{ name: string; title: string; jsonPath: string }> = [];
+    let resolvedCardName = statusMaxMeta?.cardName || String(datasite?.cardName || '').trim();
+
+    if (statusMaxMeta && statusMaxMeta.events.length > 0) {
+      comms = statusMaxMeta.events.map((ev, idx) => ({
+        name: `第${idx + 1}話`,
+        title: ev.title,
+        jsonPath: `produce_events/${ev.eventId}.json`,
+      }));
+    } else if (datasite?.cardUuid) {
       try {
         const epEndpoint = isProduce ? 'pCardInfo' : 'sCardInfo';
         const epField = isProduce ? 'cardIdolEvents' : 'cardSupportEvents';
         const detailRes = await gmRequest({
           method: 'GET',
-          url: `${DATASITE_API_ROOT}/info/${epEndpoint}?cardId=${encodeURIComponent(card.cardUuid)}`,
+          url: `${DATASITE_API_ROOT}/info/${epEndpoint}?cardId=${encodeURIComponent(datasite.cardUuid)}`,
           timeout: 10_000,
           signal: opts.signal,
         });
         if (detailRes.status === 200) {
           const detail = JSON.parse(detailRes.responseText) as Record<string, unknown>;
           const events = (Array.isArray(detail[epField]) ? detail[epField] : []) as CardEventItem[];
-          const comms = events
+          comms = events
             .filter((ev) => ev && ev.eventId)
             .map((ev, idx) => ({
               name: `第${idx + 1}話`,
               title: String(ev.eventTitle || ev.eventName || ''),
               jsonPath: `produce_events/${String(ev.eventId)}.json`,
             }));
-          const thumb = isProduce
-            ? `images/content/idols/icon/${enzaId}.png`
-            : `images/content/support_idols/icon/${enzaId}.png`;
-          catalogItems.push({
-            group: isProduce ? 'produceIdolEvents' : 'supportIdolEvents',
-            entry: {
-              thumb,
-              characterId: card.idolId ? String(card.idolId) : undefined,
-              openAt: dateStrToUnix(card.releaseDate),
-              name: String(detail.cardName || card.cardName || '').trim(),
-              communications: comms,
-            },
-          });
-
-          for (const comm of comms) {
-            if (opts.signal?.aborted) break;
-            try {
-              const outcome = await uploadStoryJsonIfMissing({
-                cfg,
-                logicalPath: comm.jsonPath,
-                assetMap: opts.assetMap,
-                requireFn: opts.requireFn,
-                rawScenarioLoad: opts.rawScenarioLoad,
-                scenarioModule: opts.scenarioModule,
-                knownStories,
-                signal: opts.signal,
-                onLog: opts.onLog,
-              });
-              if (outcome === 'uploaded') {
-                summary.uploadedStories += 1;
-                opts.onSummaryChange?.({ ...summary });
-                await sleepMs(120);
-              } else if (outcome === 'skipped') {
-                summary.skippedStories += 1;
-                opts.onSummaryChange?.({ ...summary });
-              }
-            } catch (err) {
-              opts.onLog?.('err', `剧情 ${comm.jsonPath} 异常：${err instanceof Error ? err.message : String(err)}`);
-            }
+          if (!resolvedCardName && typeof detail.cardName === 'string') {
+            resolvedCardName = detail.cardName.trim();
           }
         }
       } catch (err) {
         cardHadErr = true;
         opts.onLog?.('warn', `卡片详情 ${label} 拉取失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (resolvedCardName || comms.length > 0 || (source === 'official' && cardHash)) {
+      const thumb = isProduce
+        ? `images/content/idols/icon/${enzaId}.png`
+        : `images/content/support_idols/icon/${enzaId}.png`;
+      const charId = datasite?.idolId
+        ? String(datasite.idolId)
+        : deriveCharacterIdFromCardId(enzaId);
+      const openAt = dateStrToUnix(datasite?.releaseDate) ?? Math.floor(Date.now() / 1000);
+      catalogItems.push({
+        group: isProduce ? 'produceIdolEvents' : 'supportIdolEvents',
+        entry: {
+          thumb,
+          characterId: charId,
+          openAt,
+          name: resolvedCardName || enzaId,
+          communications: comms,
+        },
+      });
+      for (const comm of comms) {
+        catalogSnap.existingStoryPaths.add(comm.jsonPath.toLowerCase());
+      }
+
+      for (const comm of comms) {
+        if (opts.signal?.aborted) break;
+        try {
+          const outcome = await uploadStoryJsonIfMissing({
+            cfg,
+            logicalPath: comm.jsonPath,
+            assetMap: opts.assetMap,
+            requireFn: opts.requireFn,
+            rawScenarioLoad: opts.rawScenarioLoad,
+            scenarioModule: opts.scenarioModule,
+            knownStories,
+            signal: opts.signal,
+            onLog: opts.onLog,
+          });
+          if (outcome === 'uploaded') {
+            summary.uploadedStories += 1;
+            opts.onSummaryChange?.({ ...summary });
+            await sleepMs(120);
+          } else if (outcome === 'skipped') {
+            summary.skippedStories += 1;
+            opts.onSummaryChange?.({ ...summary });
+          }
+        } catch (err) {
+          opts.onLog?.('err', `剧情 ${comm.jsonPath} 异常：${err instanceof Error ? err.message : String(err)}`);
+        }
       }
     }
 
@@ -1654,5 +2111,5 @@ export async function syncRecentOfficialCardsToGateway(opts: {
     }
   }
 
-  return summary;
+  return { ...summary, catalogSnapshot: catalogSnap };
 }
