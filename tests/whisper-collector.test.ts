@@ -277,6 +277,65 @@ describe('whisper voice asset discovery', () => {
     ]);
   });
 
+  it('uses epNum for gapped/incremental episodes, handles S-cards, and deduplicates special stories', () => {
+    const items = buildRadarCatalogUpsertItems({
+      readyPaths: [
+        'produce_events/300303103.json', // gapped S-card episode 03
+        'game_event_communications/400110502.json', // episode 02 only (01 already in catalog)
+        'special_communications/4902008014.json',
+        'assets/json/special_communications/4902008014.json', // duplicate normalized path
+      ],
+      existingStoryPaths: new Set(['game_event_communications/400110501.json']),
+      nowUnix: 1797480000,
+    });
+
+    expect(items).toEqual([
+      {
+        group: 'supportIdolEvents',
+        entry: {
+          characterId: '3',
+          openAt: 1797480000,
+          name: '【待命名新卡 八宫巡】S卡 #031',
+          communications: [
+            {
+              name: '第3話',
+              title: 'Episode 03',
+              jsonPath: 'produce_events/300303103.json',
+            },
+          ],
+        },
+      },
+      {
+        group: 'gameEvents',
+        entry: {
+          openAt: 1797480000,
+          name: '活动剧情 #4001105',
+          communications: [
+            {
+              name: '第1話',
+              title: 'Episode 02',
+              jsonPath: 'game_event_communications/400110502.json',
+            },
+          ],
+        },
+      },
+      {
+        group: 'specialEvents',
+        entry: {
+          openAt: 1797480000,
+          name: '特别剧情 #4902008014',
+          communications: [
+            {
+              name: '4902008014',
+              title: '4902008014',
+              jsonPath: 'special_communications/4902008014.json',
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   it('passively captures already-released P/S card hashes and merges events from gacha & statusMax responses', () => {
     clearObservedOfficialCards();
     // Unrelated route should be ignored

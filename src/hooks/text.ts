@@ -713,23 +713,32 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
 
     if (typeof proto.updateText === 'function') {
       const origUpdateText = proto.updateText;
+      const clearMetricsCache = (): void => {
+        const metricsCache = ezg?.TextMetrics?._fonts;
+        if (metricsCache && typeof metricsCache === 'object') {
+          for (const k of Object.keys(metricsCache)) {
+            delete metricsCache[k];
+          }
+        }
+      };
+
       let fontsReady =
         typeof window !== 'undefined' &&
         Boolean((window as unknown as Record<string, unknown>).__SCZH_FONTS_READY__);
       const preFontRefs: WeakRef<EzgTextProto>[] = [];
       const trackedPreFont = new WeakSet<object>();
 
+      // If cached fonts resolved before installTextHook finished fetching CSVs, still flush stale boot metrics
+      if (fontsReady) {
+        clearMetricsCache();
+      }
+
       if (typeof window !== 'undefined' && !fontsReady && typeof WeakRef === 'function') {
         const onFontsReady = (): void => {
-          fontsReady = true;
-          // Clear PixiJS cached font metrics so updated webfont ascent/descent take effect cleanly
-          const metricsCache = ezg?.TextMetrics?._fonts;
-          if (metricsCache && typeof metricsCache === 'object') {
-            for (const k of Object.keys(metricsCache)) {
-              delete metricsCache[k];
-            }
-          }
-          const refs = preFontRefs.splice(0, preFontRefs.length);
+          const allReady = Boolean((window as unknown as Record<string, unknown>).__SCZH_FONTS_READY__);
+          if (allReady) fontsReady = true;
+          clearMetricsCache();
+          const refs = allReady ? preFontRefs.splice(0, preFontRefs.length) : [...preFontRefs];
           for (const ref of refs) {
             const obj = ref.deref();
             if (!obj || obj.destroyed) continue;

@@ -498,9 +498,101 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
       expect(String(styleEl?.textContent)).toContain('cdn.jsdelivr.net/gh/Yiyiko/ShinyColors-zh@gh-pages/data/font/heiti.woff2?v=h_fnt1');
       expect(byId.get('sczh-font-preload-heiti')?.rel).toBe('preload');
       expect(byId.get('sczh-font-preload-yuanti')?.rel).toBe('preload');
-      expect(loadedQueries.length).toBe(5);
+      expect(loadedQueries.length).toBe(8);
       expect(updateCalls).toBe(2); // Re-rasterized automatically once fonts loaded
     } finally {
+      (globalThis as Record<string, unknown>).document = origDoc;
+      (globalThis as Record<string, unknown>).window = origWin;
+      (globalThis as Record<string, unknown>).CustomEvent = origCustomEvent;
+    }
+  });
+
+  it('rebuilds <style> with rotated fallback mirror and cache-buster when initial font load fails', async () => {
+    vi.useFakeTimers();
+    const repo = createMockRepo();
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+    const byId = new Map<string, Record<string, unknown>>();
+    const styleSnapshots: string[] = [];
+    let attemptRound = 0;
+    let loadCalls = 0;
+
+    const fakeHead = {
+      querySelectorAll: () => [],
+      appendChild: (el: Record<string, unknown>) => {
+        if (typeof el.id === 'string') byId.set(el.id, el);
+        if (el.id === 'sczh-font-style') {
+          styleSnapshots.push(String(el.textContent ?? ''));
+        }
+        return el;
+      },
+    };
+    const fakeDoc = {
+      head: fakeHead,
+      documentElement: fakeHead,
+      getElementById: (id: string) => byId.get(id) ?? null,
+      createElement: (tag: string) => {
+        const el: Record<string, unknown> = {
+          tagName: tag.toUpperCase(),
+          remove: () => {
+            if (typeof el.id === 'string') byId.delete(el.id);
+          },
+        };
+        return el;
+      },
+      fonts: {
+        load: () => {
+          loadCalls += 1;
+          if (attemptRound === 0) {
+            return Promise.reject(new Error('network glitch'));
+          }
+          return Promise.resolve([{ status: 'loaded' }]);
+        },
+      },
+    };
+    const fakeWin: Record<string, unknown> = {
+      addEventListener: () => undefined,
+      dispatchEvent: () => true,
+    };
+
+    const origDoc = (globalThis as Record<string, unknown>).document;
+    const origWin = (globalThis as Record<string, unknown>).window;
+    const origCustomEvent = (globalThis as Record<string, unknown>).CustomEvent;
+    (globalThis as Record<string, unknown>).document = fakeDoc;
+    (globalThis as Record<string, unknown>).window = fakeWin;
+    (globalThis as Record<string, unknown>).CustomEvent = class {
+      constructor(public type: string) {}
+    };
+
+    try {
+      const res = await installFontHook({
+        modules: makeModules(),
+        repo,
+        diag,
+        editor,
+      });
+      expect(res.status).toBe('ok');
+      expect(styleSnapshots).toHaveLength(1);
+      expect(styleSnapshots[0]).not.toContain('&r=1');
+
+      // Let first rejected round settle; __SCZH_FONTS_READY__ must stay unset
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fakeWin.__SCZH_FONTS_READY__).toBeUndefined();
+
+      // Advance 3s retry timer: style must rebuild with rotated fallback mirror first + &r=1
+      attemptRound = 1;
+      await vi.advanceTimersByTimeAsync(3_100);
+      expect(styleSnapshots).toHaveLength(2);
+      expect(styleSnapshots[1]).toContain('&r=1');
+      const initialSrcLine = styleSnapshots[0].split('\n').find((l) => l.trim().startsWith('src:')) ?? '';
+      const retrySrcLine = styleSnapshots[1].split('\n').find((l) => l.trim().startsWith('src:')) ?? '';
+      expect(retrySrcLine).not.toBe(initialSrcLine);
+      expect(retrySrcLine).toContain('yiyiko.github.io');
+      expect(loadCalls).toBe(16);
+      expect(fakeWin.__SCZH_FONTS_READY__).toBe(true);
+    } finally {
+      vi.useRealTimers();
       (globalThis as Record<string, unknown>).document = origDoc;
       (globalThis as Record<string, unknown>).window = origWin;
       (globalThis as Record<string, unknown>).CustomEvent = origCustomEvent;

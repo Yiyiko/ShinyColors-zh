@@ -703,6 +703,7 @@ export function buildRadarCatalogUpsertItems(params: {
     }
   >();
   const specialPaths: Array<{ storyId: string; path: string }> = [];
+  const seenSpecialPaths = new Set<string>();
 
   for (const raw of params.readyPaths) {
     const clean = raw
@@ -743,7 +744,8 @@ export function buildRadarCatalogUpsertItems(params: {
     }
 
     const specialMatch = clean.match(/^special_communications\/([a-z0-9_-]+)\.json$/i);
-    if (specialMatch) {
+    if (specialMatch && !seenSpecialPaths.has(clean.toLowerCase())) {
+      seenSpecialPaths.add(clean.toLowerCase());
       specialPaths.push({ storyId: specialMatch[1], path: clean });
     }
   }
@@ -756,8 +758,8 @@ export function buildRadarCatalogUpsertItems(params: {
     group.eps.sort((a, b) => a.epNum - b.epNum || a.path.localeCompare(b.path));
     const charName = RADAR_CHARACTER_NAMES[group.charId3] || group.charId3;
     const charNum = String(Number(group.charId3));
-    const communications = group.eps.map((ep, idx) => ({
-      name: ep.epNum === 11 && group.isProduce ? 'True End' : `第${idx + 1}話`,
+    const communications = group.eps.map((ep) => ({
+      name: ep.epNum === 11 && group.isProduce ? 'True End' : `第${ep.epNum}話`,
       title: ep.epNum === 11 && group.isProduce ? 'True End' : `Episode ${String(ep.epNum).padStart(2, '0')}`,
       jsonPath: ep.path,
     }));
@@ -776,8 +778,8 @@ export function buildRadarCatalogUpsertItems(params: {
     a[0].localeCompare(b[0]),
   )) {
     eps.sort((a, b) => a.epNum - b.epNum || a.path.localeCompare(b.path));
-    const communications = eps.map((ep, idx) => ({
-      name: ep.epNum === 1 || idx === 0 ? 'オープニング' : `第${ep.epNum - 1}話`,
+    const communications = eps.map((ep) => ({
+      name: ep.epNum === 1 ? 'オープニング' : `第${ep.epNum - 1}話`,
       title: `Episode ${String(ep.epNum).padStart(2, '0')}`,
       jsonPath: ep.path,
     }));
@@ -1764,34 +1766,38 @@ export async function syncOfficialStoriesToGateway(opts: {
         existingStoryPaths,
       });
       if (radarCatalogItems.length > 0) {
-        opts.onLog?.('info', `正在向 R2 自动登记 ${radarCatalogItems.length} 条雷达新活动/特别剧情目录...`);
-        const upsertRes = await gmRequest({
-          method: 'POST',
-          url: `${cfg.url}/api/catalog/upsert`,
-          headers: {
-            Authorization: `Bearer ${cfg.token}`,
-            'Content-Type': 'application/json',
-          },
-          data: JSON.stringify({ items: radarCatalogItems }),
-          timeout: 15_000,
-          signal: opts.signal,
-        });
-        if (upsertRes.status >= 200 && upsertRes.status < 300) {
-          let added = radarCatalogItems.length;
-          try {
-            const parsed = JSON.parse(upsertRes.responseText) as { added?: number };
-            if (typeof parsed.added === 'number') added = parsed.added;
-          } catch {
-            // Keep default
-          }
-          summary.upsertedCatalogEntries = added;
-          if (added > 0) {
-            opts.onLog?.('ok', `已自动登记 ${added} 条新活动/特别剧情目录到 R2`);
+        opts.onLog?.('info', `正在向 R2 自动登记 ${radarCatalogItems.length} 条雷达新卡/活动/特别剧情目录...`);
+        try {
+          const upsertRes = await gmRequest({
+            method: 'POST',
+            url: `${cfg.url}/api/catalog/upsert`,
+            headers: {
+              Authorization: `Bearer ${cfg.token}`,
+              'Content-Type': 'application/json',
+            },
+            data: JSON.stringify({ items: radarCatalogItems }),
+            timeout: 15_000,
+            signal: opts.signal,
+          });
+          if (upsertRes.status >= 200 && upsertRes.status < 300) {
+            let added = radarCatalogItems.length;
+            try {
+              const parsed = JSON.parse(upsertRes.responseText) as { added?: number };
+              if (typeof parsed.added === 'number') added = parsed.added;
+            } catch {
+              // Keep default
+            }
+            summary.upsertedCatalogEntries = added;
+            if (added > 0) {
+              opts.onLog?.('ok', `已自动登记 ${added} 条雷达新卡/活动/特别剧情目录到 R2`);
+            } else {
+              opts.onLog?.('skip', `雷达新卡/活动/特别剧情目录均已在 R2`);
+            }
           } else {
-            opts.onLog?.('skip', `雷达活动/特别剧情目录均已在 R2`);
+            opts.onLog?.('err', `雷达目录登记失败 (HTTP ${upsertRes.status})`);
           }
-        } else {
-          opts.onLog?.('err', `雷达目录登记失败 (HTTP ${upsertRes.status})`);
+        } catch (err) {
+          opts.onLog?.('err', `雷达目录登记异常：${err instanceof Error ? err.message : String(err)}`);
         }
       }
     }
@@ -2166,9 +2172,6 @@ export async function syncRecentOfficialCardsToGateway(opts: {
           communications: comms,
         },
       });
-      for (const comm of comms) {
-        catalogSnap.existingStoryPaths.add(comm.jsonPath.toLowerCase());
-      }
 
       for (const comm of comms) {
         if (opts.signal?.aborted) break;
@@ -2206,38 +2209,53 @@ export async function syncRecentOfficialCardsToGateway(opts: {
 
   if (!opts.signal?.aborted && catalogItems.length > 0) {
     opts.onLog?.('info', `正在核验 ${catalogItems.length} 条新卡目录元数据...`);
-    const upsertRes = await gmRequest({
-      method: 'POST',
-      url: `${cfg.url}/api/catalog/upsert`,
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        'Content-Type': 'application/json',
-      },
-      data: JSON.stringify({ items: catalogItems }),
-      timeout: 15_000,
-      signal: opts.signal,
-    });
-    if (upsertRes.status >= 200 && upsertRes.status < 300) {
-      let added = catalogItems.length;
-      let changed = true;
-      try {
-        const parsed = JSON.parse(upsertRes.responseText) as { added?: number; changed?: boolean };
-        if (typeof parsed.added === 'number') added = parsed.added;
-        if (typeof parsed.changed === 'boolean') changed = parsed.changed;
-      } catch {
-        // Keep defaults
-      }
-      summary.upsertedCatalogEntries = added;
-      if (added > 0) {
-        opts.onLog?.('ok', `已新增登记 ${added} 条新卡目录到 R2`);
-      } else if (changed) {
-        opts.onLog?.('ok', `已更新 ${catalogItems.length} 条已有卡片目录元数据`);
+    try {
+      const upsertRes = await gmRequest({
+        method: 'POST',
+        url: `${cfg.url}/api/catalog/upsert`,
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json',
+        },
+        data: JSON.stringify({ items: catalogItems }),
+        timeout: 15_000,
+        signal: opts.signal,
+      });
+      if (upsertRes.status >= 200 && upsertRes.status < 300) {
+        for (const item of catalogItems) {
+          const commsList = item.entry.communications;
+          if (Array.isArray(commsList)) {
+            for (const c of commsList) {
+              const jp = typeof (c as { jsonPath?: unknown })?.jsonPath === 'string'
+                ? ((c as { jsonPath: string }).jsonPath)
+                : '';
+              if (jp) catalogSnap.existingStoryPaths.add(jp.toLowerCase());
+            }
+          }
+        }
+        let added = catalogItems.length;
+        let changed = true;
+        try {
+          const parsed = JSON.parse(upsertRes.responseText) as { added?: number; changed?: boolean };
+          if (typeof parsed.added === 'number') added = parsed.added;
+          if (typeof parsed.changed === 'boolean') changed = parsed.changed;
+        } catch {
+          // Keep defaults
+        }
+        summary.upsertedCatalogEntries = added;
+        if (added > 0) {
+          opts.onLog?.('ok', `已新增登记 ${added} 条新卡目录到 R2`);
+        } else if (changed) {
+          opts.onLog?.('ok', `已更新 ${catalogItems.length} 条已有卡片目录元数据`);
+        } else {
+          opts.onLog?.('skip', `${catalogItems.length} 条卡片目录均已在 R2，无需重复写入`);
+        }
+        opts.onSummaryChange?.({ ...summary });
       } else {
-        opts.onLog?.('skip', `${catalogItems.length} 条卡片目录均已在 R2，无需重复写入`);
+        opts.onLog?.('err', `目录登记失败 (HTTP ${upsertRes.status})`);
       }
-      opts.onSummaryChange?.({ ...summary });
-    } else {
-      opts.onLog?.('err', `目录登记失败 (HTTP ${upsertRes.status})`);
+    } catch (err) {
+      opts.onLog?.('err', `目录登记异常：${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
