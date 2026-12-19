@@ -1,10 +1,10 @@
 {
   "name": "shinycolors-zh",
-  "version": "0.3.34",
+  "version": "0.3.35",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.23.0",
-  "description": "偶像大师闪耀色彩（ShinyColors）网页版汉化脚本与翻译数据发布流水线",
+  "description": "鍋跺儚澶у笀闂€€鑹插僵锛圫hinyColors锛夌綉椤电増姹夊寲鑴氭湰涓庣炕璇戞暟鎹彂甯冩祦姘寸嚎",
   "license": "MIT",
   "repository": {
     "type": "git",

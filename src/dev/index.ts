@@ -20,6 +20,7 @@ export {
   selectOfficialNewCardCandidates,
   syncOfficialStoriesToGateway,
   syncRecentOfficialCardsToGateway,
+  syncStaticVoiceJsonsToGateway,
   syncWhisperVoicesToGateway,
   writeAssetGatewayConfig,
   type ApiClientLike,

@@ -7,6 +7,7 @@ export interface CollectProgressStats {
   uploadedImages: number;
   uploadedStories: number;
   uploadedWhispers: number;
+  uploadedVoiceJson?: number;
   upsertedCatalog: number;
   skipped: number;
   failed: number;
@@ -92,6 +93,7 @@ export class DirectCollectPanel {
     set('dc-img', `+${stats.uploadedImages}`);
     set('dc-story', `+${stats.uploadedStories}`);
     set('dc-whisper', `+${stats.uploadedWhispers}`);
+    set('dc-vjson', `+${stats.uploadedVoiceJson ?? 0}`);
     set('dc-cat', `+${stats.upsertedCatalog}`);
     set('dc-skip', `${stats.skipped} / ${stats.failed}`);
   }
@@ -213,7 +215,7 @@ export class DirectCollectPanel {
           transition: width 0.2s ease;
         }
         .stats {
-          display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 9px;
+          display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; margin-bottom: 9px;
         }
         .stat {
           background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(71, 85, 105, 0.45);
@@ -276,6 +278,7 @@ export class DirectCollectPanel {
           <div class="stat"><div class="stat-k">新传卡图</div><div class="stat-v" id="dc-img">+0</div></div>
           <div class="stat"><div class="stat-k">新传剧情</div><div class="stat-v" id="dc-story">+0</div></div>
           <div class="stat"><div class="stat-k">新传耳语</div><div class="stat-v" id="dc-whisper">+0</div></div>
+          <div class="stat"><div class="stat-k">语音JSON</div><div class="stat-v" id="dc-vjson">+0</div></div>
           <div class="stat"><div class="stat-k">新增目录</div><div class="stat-v" id="dc-cat">+0</div></div>
           <div class="stat"><div class="stat-k">跳过 / 失败</div><div class="stat-v" id="dc-skip">0 / 0</div></div>
         </div>

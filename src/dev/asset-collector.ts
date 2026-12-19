@@ -2261,3 +2261,107 @@ export async function syncRecentOfficialCardsToGateway(opts: {
 
   return { ...summary, catalogSnapshot: catalogSnap };
 }
+
+// ---------------------------------------------------------------------------
+// Static voice-bubble JSON discovery (account-independent files from ASSET_MAP)
+// e.g. `sounds/json/prelude_mypage_voices/002/mypage_comments.json`
+// ---------------------------------------------------------------------------
+
+const STATIC_VOICE_JSON_PATH_RE = /(?:^|\/)((?:sounds\/)?json\/(?:[^/?#]+\/)*[^/?#]+\.json)$/i;
+
+export interface StaticVoiceJsonSyncSummary {
+  checked: number;
+  uploaded: number;
+  skipped: number;
+  failed: number;
+  paths: string[];
+}
+
+export function discoverStaticVoiceJsonsFromUrls(urls: readonly unknown[]): string[] {
+  const out = new Set<string>();
+  for (const raw of urls) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const cleaned = raw.replace(/\\/g, '/').replace(/[?#].*$/, '');
+    const m = cleaned.match(STATIC_VOICE_JSON_PATH_RE);
+    if (!m) continue;
+    const relPath = m[1];
+    const probe = relPath.replace(/communications?/gi, '');
+    if (!/(comment|voice|conversation)/i.test(probe)) continue;
+    out.add(relPath);
+  }
+  return Array.from(out).sort();
+}
+
+export async function syncStaticVoiceJsonsToGateway(opts: {
+  assetMap: AssetMapLike | null;
+  requireFn: WebpackRequire | null;
+  scenarioModule?: ScenarioModuleLike | null;
+  cfg?: AssetGatewayConfig;
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
+  onProgress?: (msg: string, done?: number, total?: number) => void;
+  onSummaryChange?: (summary: StaticVoiceJsonSyncSummary) => void;
+}): Promise<StaticVoiceJsonSyncSummary> {
+  const cfg = opts.cfg ?? readAssetGatewayConfig();
+  const summary: StaticVoiceJsonSyncSummary = { checked: 0, uploaded: 0, skipped: 0, failed: 0, paths: [] };
+  if (!cfg.token) throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
+  const urls = opts.assetMap && typeof opts.assetMap.getUrls === 'function' ? opts.assetMap.getUrls() : [];
+  const paths = discoverStaticVoiceJsonsFromUrls(Array.isArray(urls) ? urls : []);
+  summary.paths = paths;
+  if (paths.length === 0) {
+    opts.onLog?.('info', '当前游戏资源清单未发现静态语音 JSON。');
+    return summary;
+  }
+  opts.onLog?.('info', `发现 ${paths.length} 个静态语音 JSON，样例：${paths.slice(0, 3).join(' | ')}`);
+  const win = getPageWindow();
+
+  for (const relPath of paths) {
+    if (opts.signal?.aborted) break;
+    summary.checked += 1;
+    opts.onProgress?.(`语音JSON ${summary.checked}/${paths.length}`, summary.checked, paths.length);
+    if (await existsInGatewayR2(cfg.url, relPath, opts.signal)) {
+      summary.skipped += 1;
+      opts.onSummaryChange?.({ ...summary });
+      continue;
+    }
+    const officialUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, relPath, '');
+    if (!officialUrl) {
+      summary.failed += 1;
+      opts.onLog?.('warn', `语音JSON ${relPath} 加密地址未就绪`);
+      continue;
+    }
+    try {
+      const resp = await fetchWithRetryAfter(win, officialUrl, 15_000, opts.signal, opts.onLog);
+      if (!resp.ok) {
+        summary.failed += 1;
+        opts.onLog?.('err', `语音JSON ${relPath} 官服 HTTP ${resp.status}`);
+        continue;
+      }
+      let text = (await resp.text()).replace(/^\uFEFF/, '');
+      let trimmed = text.trimStart();
+      if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) {
+        if (typeof opts.scenarioModule?.decryptResource === 'function') {
+          const dec = await callWithTimeout(Promise.resolve(opts.scenarioModule.decryptResource(text)), 4_000);
+          text = typeof dec === 'string' ? dec : dec ? JSON.stringify(dec) : '';
+          trimmed = text.trimStart();
+        }
+      }
+      if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) {
+        summary.failed += 1;
+        opts.onLog?.('err', `语音JSON ${relPath} 解析失败（非 JSON）`);
+        continue;
+      }
+      JSON.parse(trimmed);
+      const buf = new TextEncoder().encode(trimmed).buffer as ArrayBuffer;
+      await uploadBinaryToGateway(cfg, relPath, buf, 'application/json; charset=utf-8', opts.signal, 20_000);
+      summary.uploaded += 1;
+      opts.onLog?.('ok', `已上传语音JSON ${relPath} (${buf.byteLength} B)`);
+      await sleepMs(120);
+    } catch (err) {
+      summary.failed += 1;
+      opts.onLog?.('err', `语音JSON ${relPath} 异常：${err instanceof Error ? err.message : String(err)}`);
+    }
+    opts.onSummaryChange?.({ ...summary });
+  }
+  return summary;
+}

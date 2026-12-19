@@ -11,6 +11,7 @@ import {
   scanRadarDiff,
   syncOfficialStoriesToGateway,
   syncRecentOfficialCardsToGateway,
+  syncStaticVoiceJsonsToGateway,
   syncWhisperVoicesToGateway,
   toggleStoryRadarFlag,
   writeAssetGatewayConfig,
@@ -253,6 +254,7 @@ async function bootstrap(): Promise<void> {
         uploadedImages: 0,
         uploadedStories: 0,
         uploadedWhispers: 0,
+        uploadedVoiceJson: 0,
         upsertedCatalog: 0,
         skipped: 0,
         failed: 0,
@@ -437,6 +439,34 @@ async function bootstrap(): Promise<void> {
         }
 
         if (!signal.aborted) {
+          const vjSkippedBase = liveStats.skipped;
+          const vjFailedBase = liveStats.failed;
+          try {
+            const vjRes = await syncStaticVoiceJsonsToGateway({
+              assetMap,
+              requireFn: capturedRequireFn as never,
+              scenarioModule: rawScenarioModule,
+              cfg,
+              signal,
+              onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
+              onProgress: (msg) => directCollectPanel.setProgress(72, msg),
+              onSummaryChange: (s) => {
+                liveStats.uploadedVoiceJson = s.uploaded;
+                liveStats.skipped = vjSkippedBase + s.skipped;
+                liveStats.failed = vjFailedBase + s.failed;
+                syncStats();
+              },
+            });
+            liveStats.uploadedVoiceJson = vjRes.uploaded;
+            liveStats.skipped = vjSkippedBase + vjRes.skipped;
+            liveStats.failed = vjFailedBase + vjRes.failed;
+            syncStats();
+          } catch (vjErr) {
+            directCollectPanel.appendLog('err', `语音JSON扫描异常：${vjErr instanceof Error ? vjErr.message : String(vjErr)}`);
+          }
+        }
+
+        if (!signal.aborted) {
           const baseSkipped = liveStats.skipped;
           const baseFailed = liveStats.failed;
           const whisperRes = await syncWhisperVoicesToGateway({
@@ -469,7 +499,7 @@ async function bootstrap(): Promise<void> {
         } else {
           directCollectPanel.setProgress(100, '一键直采全部完成！');
           directCollectPanel.setRunningState(false, '已完成');
-          const summaryMsg = `一键直采完成：卡图 +${liveStats.uploadedImages}｜剧情 +${liveStats.uploadedStories}｜耳语 +${liveStats.uploadedWhispers}｜目录 +${liveStats.upsertedCatalog}｜跳过 ${liveStats.skipped}`;
+          const summaryMsg = `一键直采完成：卡图 +${liveStats.uploadedImages}｜剧情 +${liveStats.uploadedStories}｜耳语 +${liveStats.uploadedWhispers}｜语音JSON +${liveStats.uploadedVoiceJson}｜目录 +${liveStats.upsertedCatalog}｜跳过 ${liveStats.skipped}`;
           directCollectPanel.appendLog('ok', summaryMsg);
           showToast(summaryMsg, { variant: 'info' });
         }

@@ -4,6 +4,7 @@ import {
   clearObservedOfficialCards,
   deriveCharacterIdFromCardId,
   discoverCardIdsFromUrls,
+  discoverStaticVoiceJsonsFromUrls,
   discoverWhisperAssetsFromUrls,
   extractCardMetaFromStatusMax,
   extractWhisperMetaFromStatusMax,
