@@ -126,6 +126,7 @@ export interface ScenarioModuleLike {
 
 export interface ApiClientLike {
   get?: (path: string, query?: Record<string, unknown>, headers?: Record<string, unknown>) => Promise<unknown>;
+  post?: (path: string, body?: Record<string, unknown>, headers?: Record<string, unknown>) => Promise<unknown>;
 }
 
 export interface WhisperVoiceApiTrackMeta {
@@ -2363,5 +2364,446 @@ export async function syncStaticVoiceJsonsToGateway(opts: {
     }
     opts.onSummaryChange?.({ ...summary });
   }
+  return summary;
+}
+
+// ---------------------------------------------------------------------------
+// Character album voice audio collector (read-only POST characterAlbums/characters/{id})
+// Mirrors client getVoicePath() 3-branch mapping & ftyp MP4 audio verification.
+// ---------------------------------------------------------------------------
+
+/** Hardcoded character IDs from public-ui.js that load prelude mypage_comments.json. */
+export const ALBUM_PRELUDE_COMMENT_CHARACTER_IDS: ReadonlySet<number> = new Set([
+  1, 4, 12, 13, 14, 16, 18, 19, 20, 21, 25, 26,
+]);
+
+export const ALBUM_CHARACTER_IDS: readonly number[] = Array.from({ length: 28 }, (_, i) => i + 1);
+
+const ALBUM_VOICE_ASSET_RE =
+  /(?:^|\/)(sounds\/voice\/(?:characters|idols|support_idols)\/[^/?#]+\/[^/?#]+\.m4a)$/i;
+const ALBUM_IDOL_VOICE_RE = /^(?:gasha$|letter$|mypage_idol_talking_|awake_step_)/i;
+const ALBUM_SUPPORT_VOICE_RE = /^(?:mypage_support_idol_talking_|letter$)/i;
+
+export interface AlbumVoiceRecord {
+  voiceId: string;
+  voice: string;
+  title: string;
+  voiceType: string;
+  isReleased: boolean;
+  idolId?: string;
+  supportIdolId?: string;
+  source: 'api' | 'prelude_comment';
+}
+
+export interface AlbumVoicePlanItem extends AlbumVoiceRecord {
+  characterId: number;
+  relPath: string;
+}
+
+export interface AlbumVoicePlanResult {
+  totalVoices: number;
+  audioCount: number;
+  lockedCount: number;
+  planned: AlbumVoicePlanItem[];
+}
+
+export interface AlbumVoiceSyncSummary {
+  checkedCharacters: number;
+  checkedTracks: number;
+  uploadedTracks: number;
+  skippedTracks: number;
+  missingInAssetMap: number;
+  failedTracks: number;
+  failedCharacters: number;
+}
+
+/**
+ * Validates that a downloaded `.m4a` buffer is decompressed ISO BMFF (`ftyp` at offset 4)
+ * and rejects HTML, JSON, or raw gzip payloads (`1f 8b`).
+ */
+export function isLikelyMp4AudioBuffer(buf: ArrayBuffer): boolean {
+  if (buf.byteLength < 16) return false;
+  const view = new Uint8Array(buf, 0, Math.min(buf.byteLength, 64));
+  // Reject raw gzip (0x1f 0x8b) and text responses (`<`, `{`, `[`)
+  if (view[0] === 0x1f && view[1] === 0x8b) return false;
+  let pos = 0;
+  while (
+    pos < view.length &&
+    (view[pos] === 0x20 || view[pos] === 0x09 || view[pos] === 0x0a || view[pos] === 0x0d)
+  ) {
+    pos += 1;
+  }
+  const first = view[pos] ?? 0;
+  if (first === 0x3c || first === 0x7b || first === 0x5b) return false;
+  // ISO BMFF / M4A magic: bytes 4..7 == 'ftyp'
+  return view[4] === 0x66 && view[5] === 0x74 && view[6] === 0x79 && view[7] === 0x70;
+}
+
+/** Parses optional comma/space-separated character IDs (1..28); empty string means all 28. */
+export function parseAlbumCharacterIdsInput(raw: string): number[] | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return [...ALBUM_CHARACTER_IDS];
+  const tokens = trimmed.split(/[\s,，]+/).filter(Boolean);
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const tok of tokens) {
+    if (!/^\d{1,3}$/.test(tok)) return null;
+    const id = Number.parseInt(tok, 10);
+    if (id < 1 || id > 28) return null;
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out.length > 0 ? out : null;
+}
+
+/**
+ * Exact 3-branch port of frontend `getVoicePath()` / `createVoicePath()`:
+ *   1. `^gasha$`, `^letter$`, `^mypage_idol_talking_`, `^awake_step_` -> `idols/{idolId}/{voice}.m4a`
+ *   2. else `^mypage_support_idol_talking_`, `^letter$` -> `support_idols/{supportIdolId}/{voice}.m4a`
+ *   3. else -> `characters/{pad3(characterId)}/{voice}.m4a`
+ */
+export function resolveAlbumVoiceRelPath(
+  entry: Pick<AlbumVoiceRecord, 'voice' | 'idolId' | 'supportIdolId'>,
+  mergedVoices: ReadonlyArray<Pick<AlbumVoiceRecord, 'voice' | 'idolId' | 'supportIdolId'>>,
+  characterId: number,
+): string | null {
+  const rawVoice = (entry.voice ?? '').trim();
+  if (!rawVoice) return null;
+  const cleanVoice = rawVoice.replace(/\.m4a$/i, '');
+  if (!cleanVoice || /[\\/]/.test(cleanVoice)) return null;
+
+  if (ALBUM_IDOL_VOICE_RE.test(cleanVoice)) {
+    const matchIdol =
+      (entry.idolId && entry.idolId.trim()) ||
+      mergedVoices.find((v) => (v.voice ?? '').trim() === rawVoice && v.idolId?.trim())?.idolId?.trim() ||
+      '';
+    if (matchIdol) return `sounds/voice/idols/${matchIdol}/${cleanVoice}.m4a`;
+  }
+
+  if (ALBUM_SUPPORT_VOICE_RE.test(cleanVoice)) {
+    const matchSupport =
+      (entry.supportIdolId && entry.supportIdolId.trim()) ||
+      mergedVoices
+        .find((v) => (v.voice ?? '').trim() === rawVoice && v.supportIdolId?.trim())
+        ?.supportIdolId?.trim() ||
+      '';
+    if (matchSupport) return `sounds/voice/support_idols/${matchSupport}/${cleanVoice}.m4a`;
+  }
+
+  const pad3 = String(characterId).padStart(3, '0');
+  return `sounds/voice/characters/${pad3}/${cleanVoice}.m4a`;
+}
+
+function unwrapAlbumResponseBody(response: unknown): Record<string, unknown> | null {
+  if (!response || typeof response !== 'object') return null;
+  const rec = response as Record<string, unknown>;
+  if (rec.body && typeof rec.body === 'object' && !Array.isArray(rec.body)) {
+    return rec.body as Record<string, unknown>;
+  }
+  return rec;
+}
+
+function toOptionalId(val: unknown): string | undefined {
+  if (val === undefined || val === null) return undefined;
+  const s = String(val).trim();
+  return s || undefined;
+}
+
+/**
+ * Combines `characterAlbums/characters/{id}` response with optional prelude `mypage_comments.json`
+ * entries, skips empty-`voice` placeholders, maps paths with the 3-branch rule, and dedupes.
+ */
+export function buildAlbumVoicePlan(
+  response: unknown,
+  characterId: number,
+  preludeComments: readonly unknown[] = [],
+  options?: { lockedOnly?: boolean },
+): AlbumVoicePlanResult | null {
+  const body = unwrapAlbumResponseBody(response);
+  if (!body || !Array.isArray(body.voices)) return null;
+  if (body.id !== undefined && Number(body.id) !== characterId) return null;
+
+  const lockedOnly = options?.lockedOnly !== false;
+  const mergedVoices: AlbumVoiceRecord[] = [];
+
+  for (const item of body.voices) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    mergedVoices.push({
+      voiceId: toOptionalId(rec.voiceId ?? rec.id) ?? '',
+      voice: typeof rec.voice === 'string' ? rec.voice.trim() : '',
+      title: typeof rec.title === 'string' ? rec.title.trim() : '',
+      voiceType: typeof rec.voiceType === 'string' ? rec.voiceType.trim() : '',
+      isReleased: Boolean(rec.isReleased),
+      idolId: toOptionalId(rec.idolId),
+      supportIdolId: toOptionalId(rec.supportIdolId),
+      source: 'api',
+    });
+  }
+
+  if (ALBUM_PRELUDE_COMMENT_CHARACTER_IDS.has(characterId) && Array.isArray(preludeComments)) {
+    const costumes = Array.isArray(body.idolCostumes) ? body.idolCostumes : [];
+    const preludeReleased = costumes.some((c) => {
+      if (!c || typeof c !== 'object') return false;
+      const rec = c as Record<string, unknown>;
+      const charOk = rec.characterId === undefined || Number(rec.characterId) === characterId;
+      return charOk && Boolean(rec.isPrelude) && Boolean(rec.isReleased);
+    });
+
+    for (const raw of preludeComments) {
+      if (!raw || typeof raw !== 'object') continue;
+      const rec = raw as Record<string, unknown>;
+      const voice = typeof rec.voice === 'string' ? rec.voice.trim() : '';
+      if (!voice) continue;
+      mergedVoices.push({
+        voiceId: toOptionalId(rec.id ?? rec.voiceId) ?? '',
+        voice,
+        title: typeof rec.voiceName === 'string' ? rec.voiceName.trim() : '',
+        voiceType: 'home',
+        isReleased: preludeReleased,
+        idolId: toOptionalId(rec.idolId),
+        supportIdolId: toOptionalId(rec.supportIdolId),
+        source: 'prelude_comment',
+      });
+    }
+  }
+
+  const audioEntries = mergedVoices.filter((v) => v.voice.length > 0);
+  const lockedEntries = audioEntries.filter((v) => !v.isReleased);
+  const selected = lockedOnly ? lockedEntries : audioEntries;
+
+  const planned: AlbumVoicePlanItem[] = [];
+  const seenPath = new Set<string>();
+  for (const entry of selected) {
+    const relPath = resolveAlbumVoiceRelPath(entry, mergedVoices, characterId);
+    if (!relPath) continue;
+    const dedupKey = relPath.toLowerCase();
+    if (seenPath.has(dedupKey)) continue;
+    seenPath.add(dedupKey);
+    planned.push({ ...entry, characterId, relPath });
+  }
+
+  return {
+    totalVoices: mergedVoices.length,
+    audioCount: audioEntries.length,
+    lockedCount: lockedEntries.length,
+    planned,
+  };
+}
+
+function buildKnownAlbumVoiceSet(assetMap: AssetMapLike | null): Set<string> | null {
+  if (!assetMap || typeof assetMap.getUrls !== 'function') return null;
+  const urls = assetMap.getUrls();
+  if (!Array.isArray(urls) || urls.length === 0) return null;
+  const set = new Set<string>();
+  for (const raw of urls) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const cleaned = raw.replace(/\\/g, '/').replace(/[?#].*$/, '');
+    const m = cleaned.match(ALBUM_VOICE_ASSET_RE);
+    if (m) set.add(m[1].toLowerCase());
+  }
+  return set;
+}
+
+async function fetchPreludeCommentsFromGateway(
+  gatewayUrl: string,
+  characterId: number,
+  signal?: AbortSignal,
+): Promise<unknown[]> {
+  if (!ALBUM_PRELUDE_COMMENT_CHARACTER_IDS.has(characterId)) return [];
+  const pad3 = String(characterId).padStart(3, '0');
+  const relPath = `sounds/json/prelude_mypage_voices/${pad3}/mypage_comments.json`;
+  try {
+    const res = await gmRequest({
+      method: 'GET',
+      url: `${gatewayUrl}/assets/${relPath}?_=${Date.now()}`,
+      headers: { 'Cache-Control': 'no-cache' },
+      timeout: 10_000,
+      signal,
+    });
+    if (res.status !== 200) return [];
+    const parsed = JSON.parse(res.responseText.replace(/^\uFEFF/, '')) as unknown;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Read-only album voice collector:
+ *   - Calls `POST characterAlbums/characters/{id}` (never calls release/update endpoints).
+ *   - Resolves paths via `resolveAlbumVoiceRelPath()` 3-branch rule.
+ *   - Skips paths absent from `ASSET_MAP` (never guesses `?v=`) and skips tracks already in R2.
+ *   - Fetches CDN `.m4a` without decryption (`fetch` decodes HTTP gzip), verifies `ftyp`, uploads raw `ArrayBuffer`.
+ */
+export async function syncAlbumVoicesToGateway(opts: {
+  characterIds?: readonly number[];
+  lockedOnly?: boolean;
+  assetMap: AssetMapLike | null;
+  requireFn: WebpackRequire | null;
+  apiClient: ApiClientLike | null;
+  cfg?: AssetGatewayConfig;
+  signal?: AbortSignal;
+  onLog?: (level: CollectLogLevel, text: string) => void;
+  onProgress?: (msg: string, done?: number, total?: number) => void;
+  onSummaryChange?: (summary: AlbumVoiceSyncSummary) => void;
+}): Promise<AlbumVoiceSyncSummary> {
+  const cfg = opts.cfg ?? readAssetGatewayConfig();
+  if (!cfg.token) throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
+  if (!opts.apiClient || typeof opts.apiClient.post !== 'function') {
+    throw new Error('游戏 API_CLIENT.post 尚未就绪，请进入游戏主页后再试');
+  }
+
+  const targetIds =
+    opts.characterIds && opts.characterIds.length > 0
+      ? Array.from(new Set(opts.characterIds.filter((id) => id >= 1 && id <= 28)))
+      : [...ALBUM_CHARACTER_IDS];
+  const lockedOnly = opts.lockedOnly !== false;
+  const knownVoicePaths = buildKnownAlbumVoiceSet(opts.assetMap);
+  const win = getPageWindow();
+
+  const summary: AlbumVoiceSyncSummary = {
+    checkedCharacters: 0,
+    checkedTracks: 0,
+    uploadedTracks: 0,
+    skippedTracks: 0,
+    missingInAssetMap: 0,
+    failedTracks: 0,
+    failedCharacters: 0,
+  };
+
+  opts.onLog?.(
+    'info',
+    `开始只读采集角色专辑语音（${targetIds.length} 名角色｜模式：${lockedOnly ? '仅未解锁' : '全部非空音频'}）...`,
+  );
+
+  let consecutiveApiFailures = 0;
+
+  for (const characterId of targetIds) {
+    if (opts.signal?.aborted) break;
+    summary.checkedCharacters += 1;
+    const pad3 = String(characterId).padStart(3, '0');
+    opts.onProgress?.(
+      `读取角色 #${pad3} 专辑 (${summary.checkedCharacters}/${targetIds.length})...`,
+      summary.checkedCharacters - 1,
+      Math.max(1, targetIds.length),
+    );
+
+    let albumResp: unknown = null;
+    try {
+      albumResp = await callWithTimeout(
+        opts.apiClient.post(`characterAlbums/characters/${characterId}`, {}),
+        12_000,
+      );
+    } catch (err) {
+      opts.onLog?.(
+        'warn',
+        `角色 #${pad3} characterAlbums 读取异常：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    const preludeComments = ALBUM_PRELUDE_COMMENT_CHARACTER_IDS.has(characterId)
+      ? await fetchPreludeCommentsFromGateway(cfg.url, characterId, opts.signal)
+      : [];
+    const plan = buildAlbumVoicePlan(albumResp, characterId, preludeComments, { lockedOnly });
+    if (!plan) {
+      summary.failedCharacters += 1;
+      consecutiveApiFailures += 1;
+      opts.onLog?.('warn', `角色 #${pad3} 专辑响应无效或超时，已跳过。`);
+      opts.onSummaryChange?.({ ...summary });
+      if (consecutiveApiFailures >= 3) {
+        opts.onLog?.('warn', '连续 3 名角色读取失败，已提前中止以避免异常请求。');
+        break;
+      }
+      await sleepMs(300);
+      continue;
+    }
+
+    consecutiveApiFailures = 0;
+    opts.onLog?.(
+      'info',
+      `[${summary.checkedCharacters}/${targetIds.length}] 角色 #${pad3}：总条目 ${plan.totalVoices}｜音频 ${plan.audioCount}｜未解锁 ${plan.lockedCount}｜待核验 ${plan.planned.length}`,
+    );
+
+    for (let i = 0; i < plan.planned.length; i += 1) {
+      if (opts.signal?.aborted) break;
+      const item = plan.planned[i];
+      summary.checkedTracks += 1;
+
+      const charBase = (summary.checkedCharacters - 1) / Math.max(1, targetIds.length);
+      const charSpan = 1 / Math.max(1, targetIds.length);
+      const frac = charBase + charSpan * ((i + 1) / Math.max(1, plan.planned.length));
+      opts.onProgress?.(
+        `#${pad3} 语音 ${i + 1}/${plan.planned.length}`,
+        Math.round(frac * 100),
+        100,
+      );
+
+      if (knownVoicePaths && !knownVoicePaths.has(item.relPath.toLowerCase())) {
+        summary.missingInAssetMap += 1;
+        opts.onLog?.('skip', `ASSET_MAP 无此路径，跳过（不猜版本）：${item.relPath}`);
+        opts.onSummaryChange?.({ ...summary });
+        continue;
+      }
+
+      if (await existsInGatewayR2(cfg.url, item.relPath, opts.signal)) {
+        summary.skippedTracks += 1;
+        opts.onSummaryChange?.({ ...summary });
+        continue;
+      }
+
+      const officialUrl = buildOfficialAssetUrl(opts.assetMap, opts.requireFn, item.relPath, '');
+      if (!officialUrl) {
+        summary.failedTracks += 1;
+        opts.onLog?.('warn', `专辑语音 ${item.relPath} 加密地址未就绪`);
+        opts.onSummaryChange?.({ ...summary });
+        continue;
+      }
+
+      try {
+        const resp = await fetchWithRetryAfter(win, officialUrl, 30_000, opts.signal, opts.onLog);
+        if (!resp.ok) {
+          summary.failedTracks += 1;
+          opts.onLog?.('err', `专辑语音 ${item.relPath} 官服 HTTP ${resp.status}`);
+          opts.onSummaryChange?.({ ...summary });
+          continue;
+        }
+        const ct = (resp.headers.get('Content-Type') || '').toLowerCase();
+        if (ct.includes('text/html')) {
+          summary.failedTracks += 1;
+          opts.onLog?.('err', `专辑语音 ${item.relPath} 官服返回 HTML`);
+          opts.onSummaryChange?.({ ...summary });
+          continue;
+        }
+        const buf = await resp.arrayBuffer();
+        if (!isLikelyMp4AudioBuffer(buf)) {
+          summary.failedTracks += 1;
+          opts.onLog?.('err', `专辑语音 ${item.relPath} 非有效 AAC/ftyp 音频 (${buf.byteLength} B)`);
+          opts.onSummaryChange?.({ ...summary });
+          continue;
+        }
+        await uploadBinaryToGateway(cfg, item.relPath, buf, 'audio/mp4', opts.signal, 60_000);
+        summary.uploadedTracks += 1;
+        opts.onLog?.(
+          'ok',
+          `已上传专辑语音 ${item.relPath} (${(buf.byteLength / 1024).toFixed(1)} KB)`,
+        );
+        opts.onSummaryChange?.({ ...summary });
+        await sleepMs(80);
+      } catch (err) {
+        summary.failedTracks += 1;
+        opts.onLog?.(
+          'err',
+          `专辑语音 ${item.relPath} 异常：${err instanceof Error ? err.message : String(err)}`,
+        );
+        opts.onSummaryChange?.({ ...summary });
+      }
+    }
+
+    if (!opts.signal?.aborted) await sleepMs(250);
+  }
+
   return summary;
 }

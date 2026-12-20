@@ -16,6 +16,7 @@ export interface CollectProgressStats {
 export interface DirectCollectPanelCallbacks {
   onAbort?: () => void;
   onCollectAllWhispers?: () => void;
+  onCollectAlbumVoices?: () => void;
 }
 
 function nowTimeStr(): string {
@@ -40,12 +41,16 @@ export class DirectCollectPanel {
   private running = false;
   private onAbortCb: (() => void) | null = null;
   private onCollectAllWhispersCb: (() => void) | null = null;
+  private onCollectAlbumVoicesCb: (() => void) | null = null;
 
   show(callbacks?: DirectCollectPanelCallbacks): void {
     if (typeof document === 'undefined') return;
     if (callbacks?.onAbort) this.onAbortCb = callbacks.onAbort;
     if (callbacks?.onCollectAllWhispers) {
       this.onCollectAllWhispersCb = callbacks.onCollectAllWhispers;
+    }
+    if (callbacks?.onCollectAlbumVoices) {
+      this.onCollectAlbumVoicesCb = callbacks.onCollectAlbumVoices;
     }
     if (!this.host) this.mount();
     if (this.host) this.host.style.display = 'block';
@@ -103,12 +108,14 @@ export class DirectCollectPanel {
     if (!this.shadow) return;
     const stopBtn = this.shadow.getElementById('dc-stop') as HTMLButtonElement | null;
     const whisperAllBtn = this.shadow.getElementById('dc-whisper-all') as HTMLButtonElement | null;
+    const albumAllBtn = this.shadow.getElementById('dc-album-all') as HTMLButtonElement | null;
     const badge = this.shadow.getElementById('dc-state');
     if (stopBtn) {
       stopBtn.disabled = !isRunning;
       stopBtn.textContent = isRunning ? '停止采集' : '已结束';
     }
     if (whisperAllBtn) whisperAllBtn.disabled = isRunning;
+    if (albumAllBtn) albumAllBtn.disabled = isRunning;
     if (badge) {
       badge.textContent = finalStatus ?? (isRunning ? '采集中' : '已完成');
       badge.style.background = isRunning
@@ -227,6 +234,10 @@ export class DirectCollectPanel {
           border-color: rgba(192, 132, 252, 0.5); background: rgba(147, 51, 234, 0.22); color: #e9d5ff;
         }
         .btn-whisper:hover:not(:disabled) { background: rgba(147, 51, 234, 0.36); }
+        .btn-album {
+          border-color: rgba(56, 189, 248, 0.5); background: rgba(14, 165, 233, 0.2); color: #bae6fd;
+        }
+        .btn-album:hover:not(:disabled) { background: rgba(14, 165, 233, 0.34); }
         #dc-log {
           height: 220px; overflow-y: auto; overscroll-behavior: contain;
           background: rgba(2, 6, 23, 0.86); border: 1px solid rgba(51, 65, 85, 0.65);
@@ -248,7 +259,7 @@ export class DirectCollectPanel {
         .lv-warn .msg { color: #fde68a; }
         .lv-err .msg { color: #fecaca; }
         .lv-skip .msg { color: #94a3b8; }
-        .btns { display: flex; justify-content: flex-end; gap: 7px; margin-top: 10px; }
+        .btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-top: 10px; }
         .btn {
           background: #1e293b; color: #e2e8f0; border: 1px solid #475569;
           border-radius: 7px; padding: 5px 11px; cursor: pointer; font-size: 11.5px; font-weight: 600;
@@ -286,6 +297,7 @@ export class DirectCollectPanel {
         <div id="dc-log"></div>
 
         <div class="btns">
+          <button type="button" class="btn btn-album" id="dc-album-all">采专辑语音</button>
           <button type="button" class="btn btn-whisper" id="dc-whisper-all">全量采耳语</button>
           <button type="button" class="btn" id="dc-copy">复制日志</button>
           <button type="button" class="btn btn-stop" id="dc-stop">停止采集</button>
@@ -323,6 +335,10 @@ export class DirectCollectPanel {
     shadow.getElementById('dc-whisper-all')?.addEventListener('click', () => {
       if (this.running) return;
       this.onCollectAllWhispersCb?.();
+    });
+    shadow.getElementById('dc-album-all')?.addEventListener('click', () => {
+      if (this.running) return;
+      this.onCollectAlbumVoicesCb?.();
     });
   }
 }

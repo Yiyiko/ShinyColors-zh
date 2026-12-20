@@ -4,11 +4,13 @@ import { DataRepository } from './data';
 import {
   StoryEditorStore,
   formatRadarSummaryText,
+  parseAlbumCharacterIdsInput,
   pushStorySnapshotToGateway,
   readAssetGatewayConfig,
   readStoryRadarBaseline,
   readStoryRadarFlag,
   scanRadarDiff,
+  syncAlbumVoicesToGateway,
   syncOfficialStoriesToGateway,
   syncRecentOfficialCardsToGateway,
   syncStaticVoiceJsonsToGateway,
@@ -328,10 +330,93 @@ async function bootstrap(): Promise<void> {
         }
       };
 
+      const runAlbumVoiceSweep = async () => {
+        if (directCollectBusy) return;
+        const activeCfg = readAssetGatewayConfig();
+        if (!activeCfg.token) {
+          showToast('请先点击「配置自有资源网关」填入 ADMIN_TOKEN', { variant: 'warn' });
+          return;
+        }
+        const activeMap = ensureAssetMap();
+        const apiClient = ensureApiClient();
+        if (!activeMap || !capturedRequireFn || !apiClient || typeof apiClient.post !== 'function') {
+          showToast('游戏资源模块或 API_CLIENT.post 尚未就绪，请进入游戏主页后再试', { variant: 'warn' });
+          return;
+        }
+        const rawIds = window.prompt(
+          '输入要只读采集未解锁专辑语音的角色 ID（1-28，逗号分隔，如 1,3）；留空采集全部 28 名角色：',
+          '1,3',
+        );
+        if (rawIds === null) return;
+        const characterIds = parseAlbumCharacterIdsInput(rawIds);
+        if (!characterIds) {
+          showToast('角色 ID 格式无效，请输入 1-28 的整数（如 1,3）或留空', { variant: 'warn' });
+          return;
+        }
+
+        directCollectBusy = true;
+        directCollectAbort = new AbortController();
+        const aSignal = directCollectAbort.signal;
+        const aStats = {
+          uploadedImages: 0,
+          uploadedStories: 0,
+          uploadedWhispers: 0,
+          uploadedVoiceJson: 0,
+          upsertedCatalog: 0,
+          skipped: 0,
+          failed: 0,
+        };
+        directCollectPanel.reset(`只读采集未解锁专辑语音（${characterIds.length} 名角色）...`);
+        directCollectPanel.appendLog('info', `目标网关：${activeCfg.url}`);
+
+        try {
+          const aRes = await syncAlbumVoicesToGateway({
+            characterIds,
+            lockedOnly: true,
+            assetMap: activeMap,
+            requireFn: capturedRequireFn as never,
+            apiClient,
+            cfg: activeCfg,
+            signal: aSignal,
+            onLog: (lv, text) => directCollectPanel.appendLog(lv, text),
+            onProgress: (msg, done = 0, total = 1) => {
+              directCollectPanel.setProgress(Math.round((done / Math.max(1, total)) * 100), msg);
+            },
+            onSummaryChange: (s) => {
+              aStats.skipped = s.skippedTracks + s.missingInAssetMap;
+              aStats.failed = s.failedTracks + s.failedCharacters;
+              directCollectPanel.setStats({ ...aStats });
+            },
+          });
+
+          if (aSignal.aborted) {
+            directCollectPanel.setRunningState(false, '已停止');
+            directCollectPanel.appendLog('warn', '已停止专辑语音采集（已上传部分会保留，下次自动续传）。');
+          } else {
+            directCollectPanel.setProgress(100, `专辑语音完成：新传 +${aRes.uploadedTracks}`);
+            directCollectPanel.setRunningState(false, '已完成');
+            const msg = `专辑语音完成（${aRes.checkedCharacters} 角色）：新传 +${aRes.uploadedTracks}｜跳过 ${aRes.skippedTracks}｜清单缺失 ${aRes.missingInAssetMap}｜失败 ${aRes.failedTracks}`;
+            directCollectPanel.appendLog('ok', msg);
+            showToast(msg, { variant: 'info' });
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          directCollectPanel.setRunningState(false, aSignal.aborted ? '已停止' : '出错');
+          directCollectPanel.appendLog('err', `专辑语音采集失败：${msg}`);
+          showToast(`专辑语音采集失败：${msg}`, { variant: 'warn' });
+        } finally {
+          directCollectBusy = false;
+          directCollectAbort = null;
+        }
+      };
+
       directCollectPanel.show({
         onAbort: () => directCollectAbort?.abort(),
         onCollectAllWhispers: () => {
           void runFullWhisperSweep();
+        },
+        onCollectAlbumVoices: () => {
+          void runAlbumVoiceSweep();
         },
       });
       directCollectPanel.reset('准备启动一键直采...');
