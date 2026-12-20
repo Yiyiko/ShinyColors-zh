@@ -1,5 +1,5 @@
 export const APP_NAME = 'ShinyColors-zh';
-export const APP_VERSION = '0.3.36';
+export const APP_VERSION = '0.3.37';
 export const REPO_OWNER = 'Yiyiko';
 export const REPO_NAME = 'ShinyColors-zh';
 export const DATA_SOURCES = [

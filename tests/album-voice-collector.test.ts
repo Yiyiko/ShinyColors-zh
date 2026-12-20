@@ -228,4 +228,113 @@ describe('syncAlbumVoicesToGateway', () => {
     );
     expect(uploaded[0].ct).toBe('audio/mp4');
   });
+
+  it('filters homeOnly voices, exports metadata without audio IO, and splits r2-hit vs fallback-archived', async () => {
+    const prelude = [
+      { id: '204001022001', voice: 'mypage_prelude_voice_001_01', voiceName: 'プレコレ①' },
+    ];
+    const plan = buildAlbumVoicePlan(
+      {
+        id: 1,
+        idolCostumes: [{ characterId: 1, isPrelude: true, isReleased: false }],
+        voices: [
+          {
+            voiceId: 1,
+            voice: 'home_locked',
+            voiceType: 'home',
+            title: 'ホーム①',
+            characterTrustLevelComment: '信赖度台词测试',
+            isReleased: false,
+          },
+          { voiceId: 2, voice: 'other_locked', voiceType: 'audition', isReleased: false },
+          { voiceId: 3, voice: 'home_open', voiceType: 'home', isReleased: true },
+        ],
+      },
+      1,
+      prelude,
+      { lockedOnly: true, homeOnly: true },
+    );
+
+    expect(plan?.homeCount).toBe(3);
+    expect(plan?.homeLockedCount).toBe(2);
+    expect(plan?.trustCommentsCount).toBe(1);
+    expect(plan?.planned.map((p) => p.voice)).toEqual(['home_locked', 'mypage_prelude_voice_001_01']);
+    expect(plan?.planned[0].characterTrustLevelComment).toBe('信赖度台词测试');
+
+    // skipAudio=true avoids HEAD, PUT, and CDN fetch
+    const gmSpy = vi.fn(
+      (req: { onload?: (res: { status: number; responseHeaders: string; responseText: string }) => void }) => {
+        req.onload?.({ status: 404, responseHeaders: '', responseText: '' });
+        return { abort: () => {} };
+      },
+    );
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('GM_xmlhttpRequest', gmSpy);
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const apiClient = {
+      post: vi.fn(async () => ({
+        body: {
+          id: 3,
+          idolCostumes: [],
+          voices: [
+            { voiceId: 1, voice: 'r2_home', voiceType: 'home', isReleased: false },
+            { voiceId: 2, voice: 'fb_home', voiceType: 'home', isReleased: false },
+            { voiceId: 3, voice: 'non_home', voiceType: 'battle', isReleased: false },
+          ],
+        },
+      })),
+    };
+
+    const listOnly = await syncAlbumVoicesToGateway({
+      characterIds: [3],
+      lockedOnly: true,
+      homeOnly: true,
+      skipAudio: true,
+      assetMap: null,
+      requireFn: null,
+      apiClient,
+      cfg: { url: 'https://assets.283-studio.org', token: '' },
+    });
+    expect(gmSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(listOnly.items.map((i) => i.voice)).toEqual(['r2_home', 'fb_home']);
+
+    // Audio mode splits r2-hit vs fallback-archived
+    gmSpy.mockImplementation(
+      (req: {
+        url?: string;
+        onload?: (res: { status: number; responseHeaders: string; responseText: string }) => void;
+      }) => {
+        const src = req.url?.includes('r2_home.m4a') ? 'r2-hit' : 'fallback-archived';
+        req.onload?.({
+          status: 200,
+          responseHeaders: `x-asset-source: ${src}\r\n`,
+          responseText: '',
+        });
+        return { abort: () => {} };
+      },
+    );
+
+    const synced = await syncAlbumVoicesToGateway({
+      characterIds: [3],
+      lockedOnly: true,
+      homeOnly: true,
+      assetMap: {
+        getUrls: () => [
+          'https://shinycolors.enza.fun/assets/sounds/voice/characters/003/r2_home.m4a',
+          'https://shinycolors.enza.fun/assets/sounds/voice/characters/003/fb_home.m4a',
+        ],
+        getQueryString: () => '?v=461',
+      },
+      requireFn: null,
+      apiClient,
+      cfg: { url: 'https://assets.283-studio.org', token: 'test-token' },
+    });
+    expect(synced.r2HitTracks).toBe(1);
+    expect(synced.fallbackArchivedTracks).toBe(1);
+    expect(synced.skippedTracks).toBe(2);
+    expect(synced.uploadedTracks).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

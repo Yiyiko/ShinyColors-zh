@@ -400,11 +400,11 @@ function buildOfficialAssetUrl(
   return resolved;
 }
 
-async function existsInGatewayR2(
+async function checkGatewayR2Asset(
   gatewayUrl: string,
   relPath: string,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<'r2-hit' | 'fallback-archived' | 'miss'> {
   const encoded = relPath.split('/').map(encodeURIComponent).join('/');
   try {
     const res = await gmRequest({
@@ -416,11 +416,22 @@ async function existsInGatewayR2(
       timeout: 8_000,
       signal,
     });
+    if (res.status !== 200) return 'miss';
     const src = extractHeader(res.responseHeaders, 'x-asset-source').toLowerCase();
-    return res.status === 200 && (src === 'r2-hit' || src === 'fallback-archived');
+    if (src === 'r2-hit') return 'r2-hit';
+    if (src === 'fallback-archived') return 'fallback-archived';
+    return 'miss';
   } catch {
-    return false;
+    return 'miss';
   }
+}
+
+async function existsInGatewayR2(
+  gatewayUrl: string,
+  relPath: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return (await checkGatewayR2Asset(gatewayUrl, relPath, signal)) !== 'miss';
 }
 
 async function uploadBinaryToGateway(
@@ -2392,6 +2403,7 @@ export interface AlbumVoiceRecord {
   isReleased: boolean;
   idolId?: string;
   supportIdolId?: string;
+  characterTrustLevelComment?: string;
   source: 'api' | 'prelude_comment';
 }
 
@@ -2404,6 +2416,9 @@ export interface AlbumVoicePlanResult {
   totalVoices: number;
   audioCount: number;
   lockedCount: number;
+  homeCount: number;
+  homeLockedCount: number;
+  trustCommentsCount: number;
   planned: AlbumVoicePlanItem[];
 }
 
@@ -2411,10 +2426,13 @@ export interface AlbumVoiceSyncSummary {
   checkedCharacters: number;
   checkedTracks: number;
   uploadedTracks: number;
+  r2HitTracks: number;
+  fallbackArchivedTracks: number;
   skippedTracks: number;
   missingInAssetMap: number;
   failedTracks: number;
   failedCharacters: number;
+  items: AlbumVoicePlanItem[];
 }
 
 /**
@@ -2519,18 +2537,23 @@ export function buildAlbumVoicePlan(
   response: unknown,
   characterId: number,
   preludeComments: readonly unknown[] = [],
-  options?: { lockedOnly?: boolean },
+  options?: { lockedOnly?: boolean; homeOnly?: boolean },
 ): AlbumVoicePlanResult | null {
   const body = unwrapAlbumResponseBody(response);
   if (!body || !Array.isArray(body.voices)) return null;
   if (body.id !== undefined && Number(body.id) !== characterId) return null;
 
   const lockedOnly = options?.lockedOnly !== false;
+  const homeOnly = Boolean(options?.homeOnly);
   const mergedVoices: AlbumVoiceRecord[] = [];
 
   for (const item of body.voices) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
+    const trustComment =
+      typeof rec.characterTrustLevelComment === 'string' && rec.characterTrustLevelComment.trim()
+        ? rec.characterTrustLevelComment.trim()
+        : undefined;
     mergedVoices.push({
       voiceId: toOptionalId(rec.voiceId ?? rec.id) ?? '',
       voice: typeof rec.voice === 'string' ? rec.voice.trim() : '',
@@ -2539,6 +2562,7 @@ export function buildAlbumVoicePlan(
       isReleased: Boolean(rec.isReleased),
       idolId: toOptionalId(rec.idolId),
       supportIdolId: toOptionalId(rec.supportIdolId),
+      ...(trustComment ? { characterTrustLevelComment: trustComment } : {}),
       source: 'api',
     });
   }
@@ -2572,7 +2596,13 @@ export function buildAlbumVoicePlan(
 
   const audioEntries = mergedVoices.filter((v) => v.voice.length > 0);
   const lockedEntries = audioEntries.filter((v) => !v.isReleased);
-  const selected = lockedOnly ? lockedEntries : audioEntries;
+  const homeEntries = audioEntries.filter((v) => v.voiceType.toLowerCase() === 'home');
+  const homeLockedEntries = homeEntries.filter((v) => !v.isReleased);
+  const trustCommentsCount = mergedVoices.filter((v) => Boolean(v.characterTrustLevelComment)).length;
+  let selected = lockedOnly ? lockedEntries : audioEntries;
+  if (homeOnly) {
+    selected = selected.filter((v) => v.voiceType.toLowerCase() === 'home');
+  }
 
   const planned: AlbumVoicePlanItem[] = [];
   const seenPath = new Set<string>();
@@ -2589,6 +2619,9 @@ export function buildAlbumVoicePlan(
     totalVoices: mergedVoices.length,
     audioCount: audioEntries.length,
     lockedCount: lockedEntries.length,
+    homeCount: homeEntries.length,
+    homeLockedCount: homeLockedEntries.length,
+    trustCommentsCount,
     planned,
   };
 }
@@ -2641,6 +2674,8 @@ async function fetchPreludeCommentsFromGateway(
 export async function syncAlbumVoicesToGateway(opts: {
   characterIds?: readonly number[];
   lockedOnly?: boolean;
+  homeOnly?: boolean;
+  skipAudio?: boolean;
   assetMap: AssetMapLike | null;
   requireFn: WebpackRequire | null;
   apiClient: ApiClientLike | null;
@@ -2651,7 +2686,8 @@ export async function syncAlbumVoicesToGateway(opts: {
   onSummaryChange?: (summary: AlbumVoiceSyncSummary) => void;
 }): Promise<AlbumVoiceSyncSummary> {
   const cfg = opts.cfg ?? readAssetGatewayConfig();
-  if (!cfg.token) throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
+  const skipAudio = Boolean(opts.skipAudio);
+  if (!skipAudio && !cfg.token) throw new Error('请先配置自有资源网关 ADMIN_TOKEN');
   if (!opts.apiClient || typeof opts.apiClient.post !== 'function') {
     throw new Error('游戏 API_CLIENT.post 尚未就绪，请进入游戏主页后再试');
   }
@@ -2661,22 +2697,31 @@ export async function syncAlbumVoicesToGateway(opts: {
       ? Array.from(new Set(opts.characterIds.filter((id) => id >= 1 && id <= 28)))
       : [...ALBUM_CHARACTER_IDS];
   const lockedOnly = opts.lockedOnly !== false;
-  const knownVoicePaths = buildKnownAlbumVoiceSet(opts.assetMap);
+  const homeOnly = Boolean(opts.homeOnly);
+  const knownVoicePaths = skipAudio ? null : buildKnownAlbumVoiceSet(opts.assetMap);
   const win = getPageWindow();
 
   const summary: AlbumVoiceSyncSummary = {
     checkedCharacters: 0,
     checkedTracks: 0,
     uploadedTracks: 0,
+    r2HitTracks: 0,
+    fallbackArchivedTracks: 0,
     skippedTracks: 0,
     missingInAssetMap: 0,
     failedTracks: 0,
     failedCharacters: 0,
+    items: [],
   };
 
+  const modeParts = [
+    lockedOnly ? '仅未解锁' : '全部非空音频',
+    homeOnly ? '仅主页类(home)' : '全部类型',
+    skipAudio ? '仅导清单' : '核验并补采音频',
+  ];
   opts.onLog?.(
     'info',
-    `开始只读采集角色专辑语音（${targetIds.length} 名角色｜模式：${lockedOnly ? '仅未解锁' : '全部非空音频'}）...`,
+    `开始只读采集角色专辑语音（${targetIds.length} 名角色｜${modeParts.join('｜')}）...`,
   );
 
   let consecutiveApiFailures = 0;
@@ -2707,7 +2752,10 @@ export async function syncAlbumVoicesToGateway(opts: {
     const preludeComments = ALBUM_PRELUDE_COMMENT_CHARACTER_IDS.has(characterId)
       ? await fetchPreludeCommentsFromGateway(cfg.url, characterId, opts.signal)
       : [];
-    const plan = buildAlbumVoicePlan(albumResp, characterId, preludeComments, { lockedOnly });
+    const plan = buildAlbumVoicePlan(albumResp, characterId, preludeComments, {
+      lockedOnly,
+      homeOnly,
+    });
     if (!plan) {
       summary.failedCharacters += 1;
       consecutiveApiFailures += 1;
@@ -2722,10 +2770,22 @@ export async function syncAlbumVoicesToGateway(opts: {
     }
 
     consecutiveApiFailures = 0;
+    summary.items.push(...plan.planned);
     opts.onLog?.(
       'info',
-      `[${summary.checkedCharacters}/${targetIds.length}] 角色 #${pad3}：总条目 ${plan.totalVoices}｜音频 ${plan.audioCount}｜未解锁 ${plan.lockedCount}｜待核验 ${plan.planned.length}`,
+      `[${summary.checkedCharacters}/${targetIds.length}] 角色 #${pad3}：总条目 ${plan.totalVoices}｜音频 ${plan.audioCount}｜未解锁 ${plan.lockedCount}｜主页类 ${plan.homeCount}(未解锁 ${plan.homeLockedCount})｜信赖度评论 ${plan.trustCommentsCount}｜命中 ${plan.planned.length}`,
     );
+
+    if (skipAudio) {
+      opts.onProgress?.(
+        `已扫描角色 #${pad3} (${summary.checkedCharacters}/${targetIds.length})`,
+        summary.checkedCharacters,
+        Math.max(1, targetIds.length),
+      );
+      opts.onSummaryChange?.({ ...summary });
+      await sleepMs(120);
+      continue;
+    }
 
     for (let i = 0; i < plan.planned.length; i += 1) {
       if (opts.signal?.aborted) break;
@@ -2748,8 +2808,17 @@ export async function syncAlbumVoicesToGateway(opts: {
         continue;
       }
 
-      if (await existsInGatewayR2(cfg.url, item.relPath, opts.signal)) {
+      const r2State = await checkGatewayR2Asset(cfg.url, item.relPath, opts.signal);
+      if (r2State === 'r2-hit') {
+        summary.r2HitTracks += 1;
         summary.skippedTracks += 1;
+        opts.onSummaryChange?.({ ...summary });
+        continue;
+      }
+      if (r2State === 'fallback-archived') {
+        summary.fallbackArchivedTracks += 1;
+        summary.skippedTracks += 1;
+        opts.onLog?.('ok', `网关回源补档 ${item.relPath}`);
         opts.onSummaryChange?.({ ...summary });
         continue;
       }

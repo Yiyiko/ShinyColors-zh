@@ -16,6 +16,7 @@ import {
   syncStaticVoiceJsonsToGateway,
   syncWhisperVoicesToGateway,
   toggleStoryRadarFlag,
+  triggerTextDownload,
   writeAssetGatewayConfig,
   writeStoryRadarBaseline,
   type ApiClientLike,
@@ -344,8 +345,8 @@ async function bootstrap(): Promise<void> {
           return;
         }
         const rawIds = window.prompt(
-          '输入要只读采集未解锁专辑语音的角色 ID（1-28，逗号分隔，如 1,3）；留空采集全部 28 名角色：',
-          '1,3',
+          '按主页类（voiceType=home）筛选未解锁专辑语音。\n输入角色 ID（1-28，逗号分隔，如 1,3）；留空扫描全部 28 名角色：',
+          '',
         );
         if (rawIds === null) return;
         const characterIds = parseAlbumCharacterIdsInput(rawIds);
@@ -353,6 +354,9 @@ async function bootstrap(): Promise<void> {
           showToast('角色 ID 格式无效，请输入 1-28 的整数（如 1,3）或留空', { variant: 'warn' });
           return;
         }
+        const skipAudio = window.confirm(
+          '是否仅导出主页类清单 JSON（跳过音频核验，几秒完成）？\n\n点「确定」= 仅导出清单 JSON\n点「取消」= 同时核验并补采主页类音频',
+        );
 
         directCollectBusy = true;
         directCollectAbort = new AbortController();
@@ -366,13 +370,17 @@ async function bootstrap(): Promise<void> {
           skipped: 0,
           failed: 0,
         };
-        directCollectPanel.reset(`只读采集未解锁专辑语音（${characterIds.length} 名角色）...`);
+        directCollectPanel.reset(
+          `${skipAudio ? '导出' : '采集'}主页类专辑语音（${characterIds.length} 名角色）...`,
+        );
         directCollectPanel.appendLog('info', `目标网关：${activeCfg.url}`);
 
         try {
           const aRes = await syncAlbumVoicesToGateway({
             characterIds,
             lockedOnly: true,
+            homeOnly: true,
+            skipAudio,
             assetMap: activeMap,
             requireFn: capturedRequireFn as never,
             apiClient,
@@ -391,11 +399,35 @@ async function bootstrap(): Promise<void> {
 
           if (aSignal.aborted) {
             directCollectPanel.setRunningState(false, '已停止');
-            directCollectPanel.appendLog('warn', '已停止专辑语音采集（已上传部分会保留，下次自动续传）。');
+            directCollectPanel.appendLog('warn', '已停止主页类专辑语音扫描（已上传部分会保留）。');
           } else {
-            directCollectPanel.setProgress(100, `专辑语音完成：新传 +${aRes.uploadedTracks}`);
+            if (aRes.items.length > 0) {
+              triggerTextDownload(
+                `sczh-album-home-voices-${Date.now()}.json`,
+                JSON.stringify(
+                  {
+                    generatedAt: new Date().toISOString(),
+                    lockedOnly: true,
+                    homeOnly: true,
+                    skipAudio,
+                    count: aRes.items.length,
+                    items: aRes.items,
+                  },
+                  null,
+                  2,
+                ),
+                'application/json; charset=utf-8',
+              );
+              directCollectPanel.appendLog('ok', `已导出主页类清单 JSON（共 ${aRes.items.length} 条）`);
+            }
+            directCollectPanel.setProgress(
+              100,
+              skipAudio ? `清单导出完成：${aRes.items.length} 条` : `主页类完成：新传 +${aRes.uploadedTracks}`,
+            );
             directCollectPanel.setRunningState(false, '已完成');
-            const msg = `专辑语音完成（${aRes.checkedCharacters} 角色）：新传 +${aRes.uploadedTracks}｜跳过 ${aRes.skippedTracks}｜清单缺失 ${aRes.missingInAssetMap}｜失败 ${aRes.failedTracks}`;
+            const msg = skipAudio
+              ? `主页类清单完成（${aRes.checkedCharacters} 角色）：共 ${aRes.items.length} 条｜失败角色 ${aRes.failedCharacters}`
+              : `主页类完成（${aRes.checkedCharacters} 角色）：新传 +${aRes.uploadedTracks}｜原已在R2 ${aRes.r2HitTracks}｜网关补档 ${aRes.fallbackArchivedTracks}｜清单缺失 ${aRes.missingInAssetMap}｜失败 ${aRes.failedTracks}`;
             directCollectPanel.appendLog('ok', msg);
             showToast(msg, { variant: 'info' });
           }
