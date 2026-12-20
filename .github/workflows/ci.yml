@@ -37,7 +37,8 @@ jobs:
       - name: Lint local and AI translations
         run: pnpm run pipeline:lint
 
-      - name: Build production and recon userscripts
+      - name: Build production, admin, and recon userscripts
         run: |
           pnpm run build
+          pnpm run build:admin
           pnpm run build:recon

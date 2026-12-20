@@ -4,6 +4,7 @@ import {
   loadCachedTextFile,
   loadManifest,
   MemoryCache,
+  type DataCache,
   type ManifestData,
 } from '../src/data';
 
@@ -48,6 +49,47 @@ describe('Data layer SWR caching and multi-CDN racing', () => {
     expect(onBackgroundUpdate).toHaveBeenCalledTimes(1);
     const updated = await cache.get<ManifestData>('manifest.json');
     expect(updated?.value.version).toBe('0.3.11');
+  });
+
+  it('skips background manifest revalidation when cache is within revalidateIntervalMs', async () => {
+    let cachedUpdatedAt = Date.now();
+    const staleManifest = makeManifest('0.3.37');
+    const setSpy = vi.fn(async () => undefined);
+    const cache: DataCache = {
+      async get<T = unknown>() {
+        return {
+          key: 'manifest.json',
+          hash: '0.3.37',
+          value: staleManifest as unknown as T,
+          updatedAt: cachedUpdatedAt,
+        };
+      },
+      set: setSpy,
+      delete: vi.fn(async () => undefined),
+      clear: vi.fn(async () => undefined),
+    };
+    const fetcher = vi.fn(async () => JSON.stringify(makeManifest('0.3.38')));
+
+    const freshLoaded = await loadManifest({
+      cache,
+      sources: ['https://fast.example/'],
+      fetcher,
+      revalidateIntervalMs: 60_000,
+    });
+    expect(freshLoaded.fromCache).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+
+    cachedUpdatedAt = Date.now() - 61_000;
+    const staleLoaded = await loadManifest({
+      cache,
+      sources: ['https://fast.example/'],
+      fetcher,
+      revalidateIntervalMs: 60_000,
+    });
+    expect(staleLoaded.fromCache).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(setSpy).toHaveBeenCalledTimes(1);
   });
 
   it('races mirrors concurrently when race=true and resolves with the fastest source', async () => {

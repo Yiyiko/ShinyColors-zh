@@ -96,6 +96,7 @@ export class DataRepository {
         fetcher: this.fetcher,
         timeoutMs: this.timeoutMs,
         race: !this.hasCustomSource,
+        revalidateIntervalMs: 60_000,
         onBackgroundUpdate: (fresh) => {
           if (/^https?:\/\//i.test(fresh.source)) {
             this.activeSource = fresh.source;

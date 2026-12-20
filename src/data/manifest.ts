@@ -26,6 +26,7 @@ export async function loadManifest(options: {
   fetcher?: TextFetcher;
   timeoutMs?: number;
   race?: boolean;
+  revalidateIntervalMs?: number;
   onBackgroundUpdate?: (loaded: LoadedManifest) => void;
 }): Promise<LoadedManifest> {
   const fetchRemote = async (): Promise<LoadedManifest> => {
@@ -45,11 +46,16 @@ export async function loadManifest(options: {
   // while refreshing in the background for next reload & fastest CDN discovery.
   const cached = await options.cache.get<ManifestData>(MANIFEST_CACHE_KEY).catch(() => null);
   if (cached?.value) {
-    void fetchRemote()
-      .then((fresh) => {
-        options.onBackgroundUpdate?.(fresh);
-      })
-      .catch(() => undefined);
+    const interval = options.revalidateIntervalMs ?? 0;
+    const age = Date.now() - cached.updatedAt;
+    const isFresh = interval > 0 && age >= 0 && age < interval;
+    if (!isFresh) {
+      void fetchRemote()
+        .then((fresh) => {
+          options.onBackgroundUpdate?.(fresh);
+        })
+        .catch(() => undefined);
+    }
     return { manifest: cached.value, source: 'IndexedDB (SWR cache)', fromCache: true };
   }
 

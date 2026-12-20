@@ -65,14 +65,6 @@ export class StoryEditorStore {
     return { filename, content };
   }
 
-  exportUntranslatedBundle(): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const [storyPath, items] of this.untranslated) {
-      out[storyPath] = exportStoryToCsv(items, storyPath, '');
-    }
-    return out;
-  }
-
   setPreviewCsv(csvText: string): ParsedStoryCsv | null {
     const parsed = parseStoryCsv(csvText);
     if (!parsed.infoPath) return null;

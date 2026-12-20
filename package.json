@@ -1,6 +1,6 @@
 {
   "name": "shinycolors-zh",
-  "version": "0.3.37",
+  "version": "0.3.38",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.23.0",
@@ -13,6 +13,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:admin": "vite build --config vite.admin.config.ts",
     "build:recon": "vite build --config vite.recon.config.ts",
     "dev:recon": "pnpm run build:recon && tsx scripts/dev-server.ts",
     "pipeline:sync": "tsx pipeline/sync-upstream.ts",

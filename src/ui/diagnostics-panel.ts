@@ -1,10 +1,6 @@
 import type { EzgCaptureResult, RequireCaptureResult } from '../boot';
 import { readCustomSource, writeCustomSource } from '../data/repository';
-import {
-  type StoryEditorStore,
-  type StoryRadarScanResult,
-  triggerTextDownload,
-} from '../dev';
+import { type StoryEditorStore, triggerTextDownload } from '../dev/story-editor';
 import type { LocateResult, ModuleName } from '../locator';
 import { APP_NAME, APP_VERSION } from '../meta';
 import { attachPanelDrag } from './drag';
@@ -66,16 +62,9 @@ export interface DiagnosticsPanelActions {
   isFloatingEntryVisible?: () => boolean;
   onToggleStoryHints?: () => boolean;
   isStoryHintsEnabled?: () => boolean;
-  onToggleStoryRadar?: () => boolean;
-  isStoryRadarEnabled?: () => boolean;
-  getStoryRadarResult?: () => StoryRadarScanResult | null;
-  onScanStoryRadar?: () => Promise<StoryRadarScanResult | null>;
-  formatStoryRadarSummary?: () => string | null;
   getBilingualModeLabel?: () => string;
   getMtSummaryLabel?: () => string;
   getUntranslatedVoicesCsv?: () => { count: number; csv: string | null };
-  onConfigureAssetGateway?: () => void;
-  onOneClickDirectCollect?: () => Promise<void>;
 }
 
 function pickLocalCsvFile(): Promise<string | null> {
@@ -369,11 +358,6 @@ export class DiagnosticsPanel {
     const bgmOn = this.actions?.isBgmBackgroundEnabled?.() ?? false;
     const fabVisible = this.actions?.isFloatingEntryVisible?.() ?? false;
     const storyHintsOn = this.actions?.isStoryHintsEnabled?.() ?? false;
-    const storyRadarOn = this.actions?.isStoryRadarEnabled?.() ?? false;
-    const radarRes = this.actions?.getStoryRadarResult?.() ?? null;
-    const radarStatusLine = radarRes
-      ? `游戏共 ${radarRes.totalGameStories} 话 · 本次新增 ${radarRes.newSinceBaseline.length} 话 · 汉化未覆盖 ${radarRes.uncoveredStories.length} 话`
-      : '未扫描（仅只读内存清单，不调游戏接口）';
     const biLabel = this.actions?.getBilingualModeLabel?.() ?? '设置';
     const mtLabel = this.actions?.getMtSummaryLabel?.() ?? '设置';
     const prevToolsOpen = this.shadow.getElementById('details-tools')?.hasAttribute('open') ?? false;
@@ -526,19 +510,11 @@ export class DiagnosticsPanel {
             <span class="q-name">进剧情底部提示弹窗<span class="tool-sub">（预览 / 机翻 / 未翻）</span></span>
             <span class="q-val ${storyHintsOn ? '' : 'off'}">${storyHintsOn ? '已开启' : '已关闭'}</span>
           </button>
-          <button type="button" class="q-tile tool-toggle ${storyRadarOn ? 'active' : ''}" id="btn-story-radar">
-            <span class="q-name">新剧情雷达<span class="tool-sub">（只读清单，默认关闭）</span></span>
-            <span class="q-val ${storyRadarOn ? '' : 'off'}">${storyRadarOn ? '已开启' : '已关闭'}</span>
-          </button>
-          <div class="muted" style="margin:-2px 0 8px;padding:0 2px">${radarStatusLine}</div>
           <div class="tool-grid">
             <button type="button" class="tool-btn" id="btn-export-story">导出当前剧情原文 CSV</button>
             <button type="button" class="tool-btn" id="btn-import-preview">导入本地剧情 CSV 预览</button>
-            <button type="button" class="tool-btn" id="btn-radar-scan">扫描游戏新剧情</button>
             <button type="button" class="tool-btn" id="btn-custom-source">设置自定义数据源</button>
             <button type="button" class="tool-btn" id="btn-clear">清空本地翻译缓存</button>
-            <button type="button" class="tool-btn" id="btn-gateway-cfg">配置自有资源网关</button>
-            <button type="button" class="tool-btn" id="btn-one-click-collect" style="grid-column:1 / -1;border-color:rgba(56,189,248,.45);background:rgba(14,165,233,.16);color:#e0f2fe;font-weight:600">一键直采（卡图 + 剧情 + 耳语 + 目录）</button>
           </div>
         </details>
 
@@ -605,34 +581,6 @@ export class DiagnosticsPanel {
       }
       this.render();
     });
-    this.shadow.getElementById('btn-story-radar')?.addEventListener('click', () => {
-      const next = this.actions?.onToggleStoryRadar?.();
-      if (typeof next === 'boolean') {
-        showToast(
-          next ? '新剧情雷达已开启（启动后自动只读扫描）' : '新剧情雷达已关闭',
-          { variant: 'info' },
-        );
-      }
-      this.render();
-    });
-    this.shadow.getElementById('btn-radar-scan')?.addEventListener('click', async () => {
-      const res = await this.actions?.onScanStoryRadar?.();
-      if (!res) {
-        showToast('游戏资源清单尚未就绪，请进入游戏主页后再扫描', { variant: 'warn' });
-        return;
-      }
-      const summary = this.actions?.formatStoryRadarSummary?.();
-      if (summary && res.newSinceBaseline.length > 0) {
-        void navigator.clipboard?.writeText(summary);
-      }
-      showToast(
-        res.hasBaseline
-          ? `雷达扫描完成：新增 ${res.newSinceBaseline.length} 话，汉化未覆盖 ${res.uncoveredStories.length} 话`
-          : `首次扫描已建基线（共 ${res.totalGameStories} 话，汉化未覆盖 ${res.uncoveredStories.length} 话）`,
-        { variant: 'info' },
-      );
-      this.render();
-    });
     this.shadow.getElementById('btn-toggle-enabled')?.addEventListener('click', () => {
       const next = this.actions?.onToggleEnabled?.();
       const label = typeof next === 'boolean' ? (next ? '启用' : '停用') : '已切换';
@@ -674,12 +622,6 @@ export class DiagnosticsPanel {
     this.shadow.getElementById('btn-clear')?.addEventListener('click', async () => {
       await this.actions?.onClearCache?.();
       showToast('本地翻译缓存已清空', { variant: 'info' });
-    });
-    this.shadow.getElementById('btn-gateway-cfg')?.addEventListener('click', () => {
-      this.actions?.onConfigureAssetGateway?.();
-    });
-    this.shadow.getElementById('btn-one-click-collect')?.addEventListener('click', () => {
-      void this.actions?.onOneClickDirectCollect?.();
     });
     this.shadow.getElementById('btn-copy')?.addEventListener('click', () => {
       const text = JSON.stringify(this.store.getSnapshot(), null, 2);
