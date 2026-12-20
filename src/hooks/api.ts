@@ -3,9 +3,9 @@ import { normalizeLookupText } from '../core/normalize';
 import { translateSpeaker } from '../core/story-matcher';
 import type { TemplateTextMatcher } from '../core/template-matcher';
 import type { DataRepository } from '../data/repository';
-import { recordObservedOfficialCardsFromApi } from '../dev/asset-collector';
 import type { StoryEditorStore } from '../dev/story-editor';
 import type { RuntimeTranslator } from '../translate';
+import { installApiQueueInterceptor } from './api-queue';
 import type { HookContext, HookInstallResult } from './types';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -1740,19 +1740,6 @@ export function registerDefaultApiRoutes(
   );
 }
 
-const hookedProtos = new WeakSet<object>();
-
-function isApiQueueItem(item: unknown): item is Record<string, unknown> {
-  return (
-    item !== null &&
-    typeof item === 'object' &&
-    typeof (item as Record<string, unknown>).resolve === 'function' &&
-    typeof (item as Record<string, unknown>).path === 'string' &&
-    typeof (item as Record<string, unknown>).method === 'string' &&
-    'options' in item
-  );
-}
-
 export function installApiHook(
   ctx: HookContext,
   options: {
@@ -1762,80 +1749,23 @@ export function installApiHook(
 ): HookInstallResult {
   const router = new ApiRouter();
   registerDefaultApiRoutes(router, ctx.repo, ctx.editor, ctx.translator);
-
-  const pageWin = getPageWindow();
-  const defaultArrayProto = (pageWin.Array as ArrayConstructor | undefined)?.prototype ?? Array.prototype;
-  const proto = options.targetArrayProto ?? defaultArrayProto;
-  const detachGlobalOnFirstQueue = options.detachGlobalOnFirstQueue ?? true;
-
-  if (proto === defaultArrayProto && hookedProtos.has(proto)) {
-    ctx.diag.setHook('api', 'ok', 'already installed');
-    return { name: 'api', status: 'ok', detail: 'already installed' };
-  }
-
-  const originPush = proto.push;
-
-  const wrapQueueItem = (rec: Record<string, unknown>): void => {
-    const origResolve = rec.resolve as (res: unknown) => unknown;
-    const method = rec.method as string;
-    const reqPath = rec.path as string;
-    rec.resolve = async function (res: unknown) {
+  const attachedDetail = 'queue instance attached (Array.prototype.push restored)';
+  const result = installApiQueueInterceptor(getPageWindow(), {
+    ...options,
+    translator: async (method, path, body) => {
       try {
-        const body = (res as { body?: unknown } | null)?.body;
-        if (body) {
-          recordObservedOfficialCardsFromApi(reqPath, body);
-          await router.dispatch(method, reqPath, body);
-        }
+        await router.dispatch(method, path, body);
       } catch (err) {
         ctx.diag.recordError('api', err);
       }
-      return origResolve.call(this, res);
-    };
-  };
-
-  const instancePush = function (this: unknown[], item?: unknown) {
-    if (arguments.length === 1) {
-      if (isApiQueueItem(item)) {
-        wrapQueueItem(item);
-      }
-      return originPush.call(this, item);
-    }
-    return originPush.apply(this, arguments as unknown as unknown[]);
-  };
-
-  proto.push = function (this: unknown[], item?: unknown) {
-    if (arguments.length === 1) {
-      if (isApiQueueItem(item)) {
-        wrapQueueItem(item);
-        // Detach from global Array.prototype immediately after finding the singleton API queue
-        // so Chromium V8 / PixiJS 60fps render loops regain full native Array.prototype.push speed.
-        if (detachGlobalOnFirstQueue && Array.isArray(this)) {
-          try {
-            Object.defineProperty(this, 'push', {
-              configurable: true,
-              writable: true,
-              value: instancePush,
-            });
-            proto.push = originPush;
-            ctx.diag.setHook('api', 'ok', 'queue instance attached (Array.prototype.push restored)');
-          } catch {
-            // Keep prototype guard if queue array is non-extensible
-          }
-        }
-      }
-      return originPush.call(this, item);
-    }
-    return originPush.apply(this, arguments as unknown as unknown[]);
-  };
-
-  if (proto === defaultArrayProto) {
-    hookedProtos.add(proto);
-  }
-
-  ctx.diag.setHook('api', 'ok', 'queue guard armed (auto-detach on first API request)');
-  return {
-    name: 'api',
-    status: 'ok',
-    detail: 'queue guard armed (auto-detach on first API request)',
-  };
+    },
+    onAttached: () => ctx.diag.setHook('api', 'ok', attachedDetail),
+  });
+  const detail = result.alreadyInstalled
+    ? 'already installed'
+    : result.attached
+      ? attachedDetail
+      : 'queue guard armed (auto-detach on first API request)';
+  ctx.diag.setHook('api', 'ok', detail);
+  return { name: 'api', status: 'ok', detail };
 }

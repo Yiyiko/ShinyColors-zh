@@ -1,5 +1,6 @@
 import { getPageWindow, installRequireCapture, type WebpackRequire } from '../boot';
-import { DataRepository } from '../data';
+import { DataRepository, MemoryCache, parseKeyValueCsv } from '../data';
+import { installApiQueueInterceptor, registerApiResponseObserver } from '../hooks/api-queue';
 import { isShinyColorsGameRequire, locateAllModules } from '../locator';
 import { APP_NAME, APP_VERSION } from '../meta';
 import { DirectCollectPanel } from '../ui/direct-collect-panel';
@@ -8,6 +9,7 @@ import {
   parseAlbumCharacterIdsInput,
   pushStorySnapshotToGateway,
   readAssetGatewayConfig,
+  recordObservedOfficialCardsFromApi,
   syncAlbumVoicesToGateway,
   syncOfficialStoriesToGateway,
   syncRecentOfficialCardsToGateway,
@@ -18,6 +20,11 @@ import {
   type RawScenarioLoader,
   type ScenarioModuleLike,
 } from './asset-collector';
+import {
+  MypageCommentStore,
+  compactMypageCommentText,
+  normalizeMypageCommentText,
+} from './mypage-comment-collector';
 import { triggerTextDownload, type CapturedStorySnapshot } from './story-editor';
 import {
   formatRadarSummaryText,
@@ -55,6 +62,7 @@ async function bootstrapAdmin(): Promise<void> {
   console.info(`[${APP_NAME}-admin] v${APP_VERSION}-admin loaded`);
 
   const directCollectPanel = new DirectCollectPanel();
+  const mypageStore = new MypageCommentStore();
   let directCollectBusy = false;
   let directCollectAbort: AbortController | null = null;
   let lastRadarResult: StoryRadarScanResult | null = null;
@@ -69,6 +77,51 @@ async function bootstrapAdmin(): Promise<void> {
   let bridgeGetStoryIndexKeys: (() => Promise<string[]>) | null = null;
   let bridgeGetLastStory: (() => CapturedStorySnapshot | null) | null = null;
   let fallbackRepo: DataRepository | null = null;
+
+  const syncMypageBadge = (): void => {
+    const stats = mypageStore.getStats();
+    directCollectPanel.setMypageStats(stats.total, stats.characters);
+  };
+
+  const onPassiveApiResponse = (_method: string, reqPath: string, body: unknown): void => {
+    try {
+      recordObservedOfficialCardsFromApi(reqPath, body);
+    } catch {
+      // Non-fatal
+    }
+    try {
+      const res = mypageStore.ingestPayload(reqPath, body);
+      if (res.added > 0 || res.updated > 0) {
+        const stats = mypageStore.getStats();
+        directCollectPanel.setMypageStats(stats.total, stats.characters);
+        if (res.added > 0) {
+          const charTag =
+            res.characterIds.length > 0 ? `角色 #${res.characterIds.map((id) => id.padStart(3, '0')).join(',#')}｜` : '';
+          directCollectPanel.appendLog(
+            'ok',
+            `被动捕获主页气泡 +${res.added} 条（${charTag}累计 ${stats.total} 条 / ${stats.characters} 角色）`,
+          );
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  // Register passive API observer immediately at document-start so main script's API hook
+  // forwards raw untranslated Japanese payloads before router translation mutates them.
+  try {
+    const pageWin = getPageWindow();
+    registerApiResponseObserver(pageWin, onPassiveApiResponse);
+    // A shared guard works immediately in admin-only mode and is upgraded by main if it starts later.
+    installApiQueueInterceptor(pageWin);
+  } catch {
+    // Non-fatal
+  }
+
+  void mypageStore.hydrate().then(() => {
+    syncMypageBadge();
+  });
 
   const syncFromBridge = (): boolean => {
     const b = readBridge();
@@ -368,6 +421,101 @@ async function bootstrapAdmin(): Promise<void> {
     }
   };
 
+  const exportUntranslatedMypageCsv = async (): Promise<void> => {
+    await mypageStore.hydrate();
+    syncMypageBadge();
+    const stats = mypageStore.getStats();
+    if (stats.total === 0) {
+      showToast(
+        '暂未捕获主页气泡：请在游戏内打开任意 P 卡详情、叶月 S 卡详情或偶像之路页面后再导出',
+        { variant: 'warn' },
+      );
+      return;
+    }
+
+    try {
+      // Explicit export only: load translation files, never query the game API.
+      // Use the strict text loader instead of getKeyValueMap (which hides loading errors).
+      const repo = new DataRepository({ cache: new MemoryCache() });
+      const [typeText, commStory] = await Promise.all([
+        repo.loadTextByManifest('data/type-text.csv'),
+        repo.loadTextByManifest('data/comm-story.csv'),
+      ]);
+      if (!typeText || !commStory) throw new Error('无法读取完整汉化词库，请检查数据源后重试');
+      const typeTextMap = parseKeyValueCsv(typeText);
+      const commStoryMap = parseKeyValueCsv(commStory);
+      if (!typeTextMap.size || !commStoryMap.size) throw new Error('汉化词库为空或格式异常，请检查数据源后重试');
+      const existingExact = new Set<string>();
+      const existingCompact = new Set<string>();
+      for (const map of [typeTextMap, commStoryMap]) {
+        for (const [k, v] of map) {
+          if (!v || !v.trim()) continue;
+          const norm = normalizeMypageCommentText(k);
+          if (!norm) continue;
+          existingExact.add(norm);
+          const compact = compactMypageCommentText(norm);
+          if (compact) existingCompact.add(compact);
+        }
+      }
+
+      const res = mypageStore.exportUntranslatedCsv(existingExact, existingCompact);
+      if (!res.csv || res.untranslatedCount === 0) {
+        const msg = `已捕获 ${res.totalCaptured} 条（${stats.characters} 角色 / 唯一 ${res.uniqueComments} 条），当前汉化库已全部覆盖！`;
+        directCollectPanel.appendLog('info', msg);
+        showToast(msg, { variant: 'info' });
+        return;
+      }
+
+      const filename = `sczh-untranslated-mypage-comments-${Date.now()}.csv`;
+      triggerTextDownload(filename, res.csv);
+      const msg = `已导出未翻主页气泡 CSV：${res.untranslatedCount} 条（共捕获 ${res.totalCaptured} 条，已翻 ${res.alreadyTranslated} 条）`;
+      directCollectPanel.appendLog('ok', msg);
+      showToast(msg, { variant: 'info' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`导出未翻主页气泡失败：${msg}`, { variant: 'warn' });
+    }
+  };
+
+  const exportAllMypageJson = async (): Promise<void> => {
+    await mypageStore.hydrate();
+    syncMypageBadge();
+    const records = mypageStore.exportAllRecords();
+    if (records.length === 0) {
+      showToast(
+        '暂未捕获主页气泡：请在游戏内打开任意 P 卡详情、叶月 S 卡详情或偶像之路页面后再导出',
+        { variant: 'warn' },
+      );
+      return;
+    }
+    const stats = mypageStore.getStats();
+    const filename = `sczh-mypage-comments-${Date.now()}.json`;
+    triggerTextDownload(
+      filename,
+      mypageStore.exportJson(),
+      'application/json; charset=utf-8',
+    );
+    const msg = `已导出完整主页气泡 JSON：${records.length} 条（${stats.characters} 名角色，含动作字段）`;
+    directCollectPanel.appendLog('ok', msg);
+    showToast(msg, { variant: 'info' });
+  };
+
+  const clearMypageCache = async (): Promise<void> => {
+    await mypageStore.hydrate();
+    const stats = mypageStore.getStats();
+    if (stats.total === 0) {
+      showToast('已捕获主页气泡缓存本为空', { variant: 'info' });
+      return;
+    }
+    if (!window.confirm(`确定清空已缓存的 ${stats.total} 条主页气泡（${stats.characters} 名角色）吗？`)) {
+      return;
+    }
+    await mypageStore.clear();
+    syncMypageBadge();
+    directCollectPanel.appendLog('info', '已清空被动捕获的主页气泡本地缓存。');
+    showToast('已清空主页气泡本地缓存', { variant: 'info' });
+  };
+
   const panelCallbacks = {
     onAbort: () => directCollectAbort?.abort(),
     onCollectAllWhispers: () => {
@@ -375,6 +523,15 @@ async function bootstrapAdmin(): Promise<void> {
     },
     onCollectAlbumVoices: () => {
       void runAlbumVoiceSweep();
+    },
+    onExportUntranslatedMypage: () => {
+      void exportUntranslatedMypageCsv();
+    },
+    onExportMypageJson: () => {
+      void exportAllMypageJson();
+    },
+    onClearMypageCache: () => {
+      void clearMypageCache();
     },
   };
 
@@ -630,6 +787,15 @@ async function bootstrapAdmin(): Promise<void> {
         next ? '新剧情雷达已开启（启动后自动只读扫描）' : '新剧情雷达已关闭',
         { variant: 'info' },
       );
+    });
+    GM_registerMenuCommand('导出未翻主页气泡 CSV（被动捕获）', () => {
+      void exportUntranslatedMypageCsv();
+    });
+    GM_registerMenuCommand('导出已捕获主页气泡 JSON（含动作）', () => {
+      void exportAllMypageJson();
+    });
+    GM_registerMenuCommand('清空已捕获主页气泡缓存', () => {
+      void clearMypageCache();
     });
     GM_registerMenuCommand('配置自有资源网关', configureGateway);
   }

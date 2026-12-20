@@ -17,6 +17,9 @@ export interface DirectCollectPanelCallbacks {
   onAbort?: () => void;
   onCollectAllWhispers?: () => void;
   onCollectAlbumVoices?: () => void;
+  onExportUntranslatedMypage?: () => void;
+  onExportMypageJson?: () => void;
+  onClearMypageCache?: () => void;
 }
 
 function nowTimeStr(): string {
@@ -42,6 +45,11 @@ export class DirectCollectPanel {
   private onAbortCb: (() => void) | null = null;
   private onCollectAllWhispersCb: (() => void) | null = null;
   private onCollectAlbumVoicesCb: (() => void) | null = null;
+  private onExportUntranslatedMypageCb: (() => void) | null = null;
+  private onExportMypageJsonCb: (() => void) | null = null;
+  private onClearMypageCacheCb: (() => void) | null = null;
+  private mypageCount = 0;
+  private mypageChars = 0;
 
   show(callbacks?: DirectCollectPanelCallbacks): void {
     if (typeof document === 'undefined') return;
@@ -52,8 +60,38 @@ export class DirectCollectPanel {
     if (callbacks?.onCollectAlbumVoices) {
       this.onCollectAlbumVoicesCb = callbacks.onCollectAlbumVoices;
     }
+    if (callbacks?.onExportUntranslatedMypage) {
+      this.onExportUntranslatedMypageCb = callbacks.onExportUntranslatedMypage;
+    }
+    if (callbacks?.onExportMypageJson) {
+      this.onExportMypageJsonCb = callbacks.onExportMypageJson;
+    }
+    if (callbacks?.onClearMypageCache) this.onClearMypageCacheCb = callbacks.onClearMypageCache;
     if (!this.host) this.mount();
+    this.syncMypageButtons();
     if (this.host) this.host.style.display = 'block';
+  }
+
+  setMypageStats(count: number, characters: number): void {
+    this.mypageCount = Math.max(0, Math.floor(count));
+    this.mypageChars = Math.max(0, Math.floor(characters));
+    this.syncMypageButtons();
+  }
+
+  private syncMypageButtons(): void {
+    if (!this.shadow) return;
+    const csvBtn = this.shadow.getElementById('dc-mypage-csv');
+    const jsonBtn = this.shadow.getElementById('dc-mypage-json');
+    const stats = this.shadow.getElementById('dc-mypage-stats');
+    const title = `已被动捕获 ${this.mypageCount} 条主页气泡（${this.mypageChars} 名角色）`;
+    if (stats) stats.textContent = title;
+    if (csvBtn) {
+      csvBtn.textContent = `导出未翻气泡(${this.mypageCount})`;
+      csvBtn.title = `${title}；点此比对当前汉化库并导出仅未翻 CSV`;
+    }
+    if (jsonBtn) {
+      jsonBtn.title = `${title}；点此导出完整 mypage_comments JSON（含动作字段）`;
+    }
   }
 
   hide(): void {
@@ -129,10 +167,14 @@ export class DirectCollectPanel {
     const entry = { time: nowTimeStr(), level, text };
     this.logs.push(entry);
     if (this.logs.length > 300) this.logs.shift();
+    this.renderLog(entry);
+  }
 
+  private renderLog(entry: { time: string; level: CollectLogLevel; text: string }): void {
     const logEl = this.shadow?.getElementById('dc-log');
     if (!logEl) return;
 
+    const { level, text } = entry;
     const row = document.createElement('div');
     row.className = `log-row lv-${level}`;
     const tag =
@@ -238,6 +280,11 @@ export class DirectCollectPanel {
           border-color: rgba(56, 189, 248, 0.5); background: rgba(14, 165, 233, 0.2); color: #bae6fd;
         }
         .btn-album:hover:not(:disabled) { background: rgba(14, 165, 233, 0.34); }
+        .btn-mypage {
+          border-color: rgba(52, 211, 153, 0.5); background: rgba(16, 185, 129, 0.18); color: #a7f3d0;
+        }
+        .btn-mypage:hover:not(:disabled) { background: rgba(16, 185, 129, 0.32); }
+        #dc-mypage-stats { color: #a7f3d0; margin-top: 9px; }
         #dc-log {
           height: 220px; overflow-y: auto; overscroll-behavior: contain;
           background: rgba(2, 6, 23, 0.86); border: 1px solid rgba(51, 65, 85, 0.65);
@@ -274,13 +321,13 @@ export class DirectCollectPanel {
           <div class="hdr-left">
             <span class="grip">⋮⋮</span>
             <span class="title">一键直采 · 实时进度</span>
-            <span class="state" id="dc-state">采集中</span>
+            <span class="state" id="dc-state">待命</span>
           </div>
           <button type="button" class="btn" id="dc-close">隐藏</button>
         </div>
 
         <div class="prog-head">
-          <span id="dc-label">准备中...</span>
+          <span id="dc-label">等待手动采集</span>
           <span id="dc-pct">0%</span>
         </div>
         <div class="track"><div id="dc-bar"></div></div>
@@ -296,7 +343,11 @@ export class DirectCollectPanel {
 
         <div id="dc-log"></div>
 
+        <div id="dc-mypage-stats" aria-live="polite">已被动捕获 0 条主页气泡（0 名角色）</div>
         <div class="btns">
+          <button type="button" class="btn btn-mypage" id="dc-mypage-csv">导出未翻气泡(0)</button>
+          <button type="button" class="btn btn-mypage" id="dc-mypage-json">气泡JSON</button>
+          <button type="button" class="btn" id="dc-mypage-clear">清空气泡缓存</button>
           <button type="button" class="btn btn-album" id="dc-album-all">采专辑语音</button>
           <button type="button" class="btn btn-whisper" id="dc-whisper-all">全量采耳语</button>
           <button type="button" class="btn" id="dc-copy">复制日志</button>
@@ -340,5 +391,17 @@ export class DirectCollectPanel {
       if (this.running) return;
       this.onCollectAlbumVoicesCb?.();
     });
+    shadow.getElementById('dc-mypage-csv')?.addEventListener('click', () => {
+      this.onExportUntranslatedMypageCb?.();
+    });
+    shadow.getElementById('dc-mypage-json')?.addEventListener('click', () => {
+      this.onExportMypageJsonCb?.();
+    });
+    shadow.getElementById('dc-mypage-clear')?.addEventListener('click', () => {
+      this.onClearMypageCacheCb?.();
+    });
+    for (const entry of this.logs) this.renderLog(entry);
+    if (!this.running) this.setRunningState(false, '待命');
+    this.syncMypageButtons();
   }
 }

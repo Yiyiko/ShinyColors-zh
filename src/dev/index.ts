@@ -51,6 +51,20 @@ export {
   type WhisperVoiceApiTrackMeta,
 } from './asset-collector';
 export {
+  MypageCommentStore,
+  classifyMypageVoice,
+  compactMypageCommentText,
+  deriveCharacterIdFromMypageVoice,
+  extractMypageCommentsFromPayload,
+  normalizeMypageCommentText,
+  pickRicherMypageRecord,
+  type MypageCommentRecord,
+  type MypageIngestResult,
+  type MypageStoreStats,
+  type MypageVoiceCategory,
+  type UntranslatedMypageCsvResult,
+} from './mypage-comment-collector';
+export {
   StoryEditorStore,
   triggerTextDownload,
   type CapturedStorySnapshot,
