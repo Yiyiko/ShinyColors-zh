@@ -163,25 +163,14 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
   }
 
   try {
-    const [commonMap, typeTextMap, idolNameMap] = await Promise.all([
-      ctx.repo.getCommonTextMap(),
-      ctx.repo.getTypeTextMap(),
-      ctx.repo.getIdolNameMap(),
-    ]);
-    const mergedCommon = new Map<string, string>(commonMap);
-    for (const [k, v] of idolNameMap) {
-      if (!mergedCommon.has(k)) mergedCommon.set(k, v);
-      const compactK = k.replace(/\s+/g, '');
-      const compactV = v.replace(/\s+/g, '');
-      if (compactK && !mergedCommon.has(compactK)) mergedCommon.set(compactK, compactV);
-      const partsK = k.split(/\s+/);
-      const partsV = v.split(/\s+/);
-      if (partsK.length === 2 && partsV.length === 2 && partsK[1] && !mergedCommon.has(partsK[1])) {
-        mergedCommon.set(partsK[1], partsV[1]);
-      }
-    }
-    const matcher = new PixiTextMatcher({ commonMap: mergedCommon, typeTextMap });
+    // Wrap Pixi Text prototypes synchronously FIRST so early boot texts & font-ready tracking
+    // are never missed while dictionaries finish downloading on slow networks.
+    const matcher = new PixiTextMatcher();
     let wrappedCount = 0;
+    let dictsLoaded = false;
+    const preDictRefs: WeakRef<EzgTextProto>[] = [];
+    const trackedPreDict = new WeakSet<object>();
+    let origUpdateTextRef: ((this: EzgTextProto, respectDirty?: boolean) => unknown) | null = null;
 
     // Bilingual runtime state for Plan 3 (in-box two-layer PixiJS) and Plan 4 (DOM overlays)
     const baseStateMap = new WeakMap<object, SavedBaseTextState>();
@@ -713,6 +702,7 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
 
     if (typeof proto.updateText === 'function') {
       const origUpdateText = proto.updateText;
+      origUpdateTextRef = origUpdateText;
       const clearMetricsCache = (): void => {
         const metricsCache = ezg?.TextMetrics?._fonts;
         if (metricsCache && typeof metricsCache === 'object') {
@@ -767,6 +757,10 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
         if (!fontsReady && typeof WeakRef === 'function' && preFontRefs.length < 300 && !trackedPreFont.has(this)) {
           trackedPreFont.add(this);
           preFontRefs.push(new WeakRef(this));
+        }
+        if (!dictsLoaded && typeof WeakRef === 'function' && preDictRefs.length < 200 && !trackedPreDict.has(this)) {
+          trackedPreDict.add(this);
+          preDictRefs.push(new WeakRef(this));
         }
 
         if (!inBilingualSync && !auxObjects.has(this) && typeof this._text === 'string' && this._text.length > 0) {
@@ -828,6 +822,46 @@ export async function installTextHook(ctx: HookContext): Promise<HookInstallResu
         return origUpdateText.call(this, respectDirty);
       };
       wrappedCount += 1;
+    }
+
+    const [commonMap, typeTextMap, idolNameMap] = await Promise.all([
+      ctx.repo.getCommonTextMap(),
+      ctx.repo.getTypeTextMap(),
+      ctx.repo.getIdolNameMap(),
+    ]);
+    const mergedCommon = new Map<string, string>(commonMap);
+    for (const [k, v] of idolNameMap) {
+      if (!mergedCommon.has(k)) mergedCommon.set(k, v);
+      const compactK = k.replace(/\s+/g, '');
+      const compactV = v.replace(/\s+/g, '');
+      if (compactK && !mergedCommon.has(compactK)) mergedCommon.set(compactK, compactV);
+      const partsK = k.split(/\s+/);
+      const partsV = v.split(/\s+/);
+      if (partsK.length === 2 && partsV.length === 2 && partsK[1] && !mergedCommon.has(partsK[1])) {
+        mergedCommon.set(partsK[1], partsV[1]);
+      }
+    }
+    matcher.setDictionaries(mergedCommon, typeTextMap);
+    dictsLoaded = true;
+
+    // Hot-retranslate any early boot PixiText instances rendered before dictionaries finished loading
+    if (origUpdateTextRef && preDictRefs.length > 0) {
+      const refs = preDictRefs.splice(0, preDictRefs.length);
+      for (const ref of refs) {
+        const obj = ref.deref();
+        if (!obj || obj.destroyed || typeof obj._text !== 'string' || obj._text.length === 0) continue;
+        if (obj._text.startsWith(STORY_TAG_MARKER)) continue;
+        const translated = matcher.translateStaticText(obj._text);
+        if (translated !== obj._text) {
+          obj._text = translated;
+          obj.dirty = true;
+          try {
+            origUpdateTextRef.call(obj, false);
+          } catch {
+            // Skip detached display objects
+          }
+        }
+      }
     }
 
     const detail = `wrapped=${wrappedCount}, common=${commonMap.size}, typeText=${typeTextMap.size}`;

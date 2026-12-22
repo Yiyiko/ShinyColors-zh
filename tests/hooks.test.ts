@@ -1054,4 +1054,136 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
       '全体偶像的Vocal基础能力＋20【Match Live】',
     );
   });
+
+  it('hedges UI image atlases across mirrors and falls back to official origUrl when all mirrors fail or timeout', async () => {
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+    const manifestJson = JSON.stringify({
+      version: '0.3.40',
+      generatedAt: '2026-12-22T00:00:00Z',
+      upstreamCommit: 'abcdef12',
+      files: {
+        'data/etc/image.csv': 'h_img',
+        'picture.json': 'h_pic',
+        'data/image/album_parts.webp': 'h_img1',
+      },
+    });
+    const repo = new DataRepository({
+      cache: new MemoryCache(),
+      customSource: null,
+      fetcher: async (url: string) => {
+        const clean = url.split('/').slice(3).join('/').split('?')[0];
+        if (clean.endsWith('manifest.json')) return manifestJson;
+        if (clean.endsWith('data/etc/image.csv')) {
+          return 'name,url,version\nimages/ui/album/parts.json_image,album_parts.png,19\n';
+        }
+        if (clean.endsWith('picture.json')) return '[]';
+        throw new Error(`404 ${url}`);
+      },
+    });
+
+    const loadedUrls: string[] = [];
+    const loadedCrossOrigins: Array<string | boolean> = [];
+    class FakeResource {
+      name = '';
+      url = '';
+      crossOrigin: string | boolean = false;
+      _loadElement(_type: string) {
+        loadedUrls.push(this.url);
+        loadedCrossOrigins.push(this.crossOrigin);
+      }
+    }
+
+    const webp = {
+      isSupportedWebP: () => true,
+      toWebPUrl: (p: string) => p.replace(/\.png$/, '.webp'),
+    };
+
+    let mode: 'backup-wins' | 'all-timeout' = 'backup-wins';
+    class FakeImage {
+      crossOrigin = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(url: string) {
+        if (mode === 'backup-wins') {
+          if (url.includes('yiyiko.github.io')) {
+            setTimeout(() => this.onerror?.(), 5);
+          } else {
+            setTimeout(() => this.onload?.(), 10);
+          }
+        }
+        // In 'all-timeout' mode, never fire onload/onerror so totalTimeoutMs triggers official fallback
+      }
+    }
+
+    const origImage = (globalThis as Record<string, unknown>).Image;
+    (globalThis as Record<string, unknown>).Image = FakeImage;
+    try {
+      const res = await installResourceHook(
+        {
+          modules: makeModules({ AOBA: { loaders: { Resource: FakeResource } }, WEBP: webp }),
+          repo,
+          diag,
+          editor,
+        },
+        { hedgeDelayMs: 15, totalTimeoutMs: 50 },
+      );
+      expect(res.status).toBe('ok');
+
+      // Case 1: primary mirror fails -> automatically switches to jsDelivr backup mirror
+      const r1 = new FakeResource();
+      r1.name = 'images/ui/album/parts.json_image';
+      r1.url = '/assets/official_album?v=19';
+      r1._loadElement('image');
+      await new Promise((r) => setTimeout(r, 40));
+      expect(loadedUrls[0]).toContain('cdn.jsdelivr.net');
+      expect(loadedCrossOrigins[0]).toBe('anonymous');
+
+      // Case 2: all mirrors time out -> falls back to official enza origUrl so UI never disappears
+      mode = 'all-timeout';
+      const r2 = new FakeResource();
+      r2.name = 'images/ui/album/parts.json_image';
+      r2.url = '/assets/official_album?v=19';
+      r2.crossOrigin = false;
+      r2._loadElement('image');
+      await new Promise((r) => setTimeout(r, 80));
+      expect(loadedUrls[1]).toBe('/assets/official_album?v=19');
+      expect(loadedCrossOrigins[1]).toBe(false);
+    } finally {
+      (globalThis as Record<string, unknown>).Image = origImage;
+    }
+  });
+
+  it('releases game API resolve promptly (fail-open) when dictionary loading exceeds dispatchTimeoutMs', async () => {
+    const hangingRepo = new DataRepository({
+      cache: new MemoryCache(),
+      customSource: 'https://slow.local/',
+      fetcher: () => new Promise<string>(() => {}),
+    });
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+    const fakeProto = { push: Array.prototype.push };
+
+    installApiHook(
+      { modules: makeModules(), repo: hangingRepo, diag, editor },
+      { targetArrayProto: fakeProto, dispatchTimeoutMs: 40 },
+    );
+
+    const queue: any[] = [];
+    let resolved = false;
+    fakeProto.push.call(queue, {
+      method: 'get',
+      path: 'poker/pokerHands',
+      options: {},
+      resolve: () => {
+        resolved = true;
+      },
+    });
+
+    const start = Date.now();
+    await queue[0].resolve({ body: { pokerHands: [{ name: 'ワンペア' }] } });
+    expect(resolved).toBe(true);
+    expect(Date.now() - start).toBeLessThan(200);
+    expect(diag.getSnapshot().errors.some((e) => e.message.includes('fail-open'))).toBe(true);
+  });
 });

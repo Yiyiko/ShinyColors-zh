@@ -95,5 +95,6 @@ describe('TemplateTextMatcher (community text,trans,type rules)', () => {
     ).toBe('Straylight达到2人以上时，根据Straylight的人数，技术+12');
     expect(matcher.translate('スリーカードSⅠ')).toBe('三条SⅠ');
     expect(matcher.translate('{pos1}')).toBe('星辰');
+    expect(matcher.translate('ダブルカード')).toBe('双点牌');
   });
 });

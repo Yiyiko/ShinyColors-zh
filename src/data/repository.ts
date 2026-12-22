@@ -29,7 +29,10 @@ export interface DataRepositoryOptions {
   customSource?: string | null;
   fetcher?: TextFetcher;
   timeoutMs?: number;
+  hedgeDelayMs?: number;
 }
+
+const SOURCE_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 
 export function readCustomSource(): string | null {
   try {
@@ -57,9 +60,11 @@ export class DataRepository {
   private readonly hasCustomSource: boolean;
   private readonly fetcher?: TextFetcher;
   private readonly timeoutMs: number;
+  private readonly hedgeDelayMs: number;
 
   private manifestPromise: Promise<LoadedManifest> | null = null;
   private activeSource: string | null = null;
+  private failedSources = new Map<string, number>();
   private storyIndexPromise: Promise<Map<string, { hash: string; isAI: boolean }>> | null = null;
   private pictureMapPromise: Promise<Map<string, string>> | null = null;
   private imageMapPromise: Promise<Map<string, ImageRule>> | null = null;
@@ -77,15 +82,56 @@ export class DataRepository {
     this.sources = buildSourceList(effectiveCustom);
     this.activeSource = !this.hasCustomSource ? readPreferredSource(this.sources) : null;
     this.fetcher = options.fetcher;
-    this.timeoutMs = options.timeoutMs ?? 6000;
+    this.timeoutMs = options.timeoutMs ?? 10_000;
+    this.hedgeDelayMs = options.hedgeDelayMs ?? 2_500;
   }
 
   getSources(): readonly string[] {
     return this.sources;
   }
 
+  private normalizeSourceBase(url: string): string | null {
+    if (!/^https?:\/\//i.test(url)) return null;
+    for (const src of this.sources) {
+      const cleanSrc = src.replace(/\/+$/, '');
+      if (url === src || url === cleanSrc || url.startsWith(`${cleanSrc}/`)) {
+        return src;
+      }
+    }
+    return null;
+  }
+
+  reportSourceSuccess(sourceOrUrl: string): void {
+    const matched = this.normalizeSourceBase(sourceOrUrl) ?? (/^https?:\/\//i.test(sourceOrUrl) ? sourceOrUrl : null);
+    if (!matched) return;
+    this.failedSources.delete(matched);
+    this.activeSource = matched;
+    if (!this.hasCustomSource && this.sources.includes(matched)) {
+      writePreferredSource(matched);
+    }
+  }
+
+  reportSourceFailure(sourceOrUrl: string): void {
+    const matched = this.normalizeSourceBase(sourceOrUrl);
+    if (!matched) return;
+    this.failedSources.set(matched, Date.now() + SOURCE_FAILURE_COOLDOWN_MS);
+    if (this.activeSource === matched) {
+      this.activeSource = null;
+    }
+  }
+
+  private isSourceCoolingDown(source: string, now: number): boolean {
+    const until = this.failedSources.get(source);
+    if (until === undefined) return false;
+    if (until <= now) {
+      this.failedSources.delete(source);
+      return false;
+    }
+    return true;
+  }
+
   getActiveBaseUrl(): string {
-    return this.activeSource ?? this.sources[0];
+    return this.getOrderedSources()[0] ?? this.sources[0];
   }
 
   async getManifest(): Promise<LoadedManifest> {
@@ -98,22 +144,20 @@ export class DataRepository {
         race: !this.hasCustomSource,
         revalidateIntervalMs: 60_000,
         onBackgroundUpdate: (fresh) => {
-          if (/^https?:\/\//i.test(fresh.source)) {
-            this.activeSource = fresh.source;
-            if (!this.hasCustomSource) {
-              writePreferredSource(fresh.source);
-            }
-          }
+          this.reportSourceSuccess(fresh.source);
         },
-      }).then((loaded) => {
-        if (!loaded.fromCache && /^https?:\/\//i.test(loaded.source)) {
-          this.activeSource = loaded.source;
-          if (!this.hasCustomSource) {
-            writePreferredSource(loaded.source);
+      })
+        .then((loaded) => {
+          if (!loaded.fromCache) {
+            this.reportSourceSuccess(loaded.source);
           }
-        }
-        return loaded;
-      });
+          return loaded;
+        })
+        .catch((err) => {
+          // Never cache a permanently rejected manifest promise across the session
+          this.manifestPromise = null;
+          throw err;
+        });
     }
     return this.manifestPromise;
   }
@@ -122,18 +166,37 @@ export class DataRepository {
     const { manifest } = await this.getManifest();
     const hash = manifest.files[relPath];
     if (!hash) return null;
+    const sources = this.getOrderedSources();
     const res = await loadCachedTextFile(relPath, hash, {
       cache: this.cache,
-      sources: this.getOrderedSources(),
+      sources,
       fetcher: this.fetcher,
       timeoutMs: this.timeoutMs,
+      hedgeDelayMs: !this.hasCustomSource && sources.length > 1 ? this.hedgeDelayMs : undefined,
     });
+    if (!res.fromCache) {
+      this.reportSourceSuccess(res.source);
+    }
     return res.text;
   }
 
   private getOrderedSources(): readonly string[] {
-    if (!this.activeSource) return this.sources;
-    return [this.activeSource, ...this.sources.filter((s) => s !== this.activeSource)];
+    const now = Date.now();
+    const healthy: string[] = [];
+    const cooling: string[] = [];
+
+    const ordered = this.activeSource
+      ? [this.activeSource, ...this.sources.filter((s) => s !== this.activeSource)]
+      : [...this.sources];
+
+    for (const src of ordered) {
+      if (this.isSourceCoolingDown(src, now)) {
+        cooling.push(src);
+      } else {
+        healthy.push(src);
+      }
+    }
+    return [...healthy, ...cooling];
   }
 
   async getStoryIndex(): Promise<Map<string, { hash: string; isAI: boolean }>> {
@@ -152,7 +215,10 @@ export class DataRepository {
           }
         }
         return map;
-      })();
+      })().catch((err) => {
+        this.storyIndexPromise = null;
+        throw err;
+      });
     }
     return this.storyIndexPromise;
   }
@@ -167,18 +233,27 @@ export class DataRepository {
           const entry = index.get(norm);
           if (!entry) return null;
           const relPath = `data/story/${entry.hash}.csv`;
+          const sources = this.getOrderedSources();
           const res = await loadCachedTextFile(relPath, entry.hash, {
             cache: this.cache,
-            sources: this.getOrderedSources(),
+            sources,
             fetcher: this.fetcher,
             timeoutMs: this.timeoutMs,
+            hedgeDelayMs: !this.hasCustomSource && sources.length > 1 ? this.hedgeDelayMs : undefined,
           });
+          if (!res.fromCache) {
+            this.reportSourceSuccess(res.source);
+          }
           const parsed = parseStoryCsv(res.text);
           if (entry.isAI && !parsed.isAI) {
             parsed.isAI = true;
           }
           return parsed;
-        })().catch(() => null),
+        })().catch(() => {
+          // Evict failed fetch so transient timeouts can self-heal on next load
+          this.storyPromises.delete(norm);
+          return null;
+        }),
       );
     }
     return this.storyPromises.get(norm)!;
@@ -197,7 +272,10 @@ export class DataRepository {
           const text = await this.loadTextByManifest(relPath);
           if (!text) return new Map<string, string>();
           return parseKeyValueCsv(text, keyField, valueField);
-        })().catch(() => new Map<string, string>()),
+        })().catch(() => {
+          this.kvPromises.delete(cacheKey);
+          return new Map<string, string>();
+        }),
       );
     }
     return this.kvPromises.get(cacheKey)!;
@@ -235,8 +313,14 @@ export class DataRepository {
           const c = k.replace(/[\s\u3000]+/g, '');
           if (c && !compact.has(c)) compact.set(c, v);
         }
+        if (compact.size === 0) {
+          this.compactVoiceMapPromise = null;
+        }
         return compact;
-      })().catch(() => new Map<string, string>());
+      })().catch(() => {
+        this.compactVoiceMapPromise = null;
+        return new Map<string, string>();
+      });
     }
     return this.compactVoiceMapPromise;
   }
@@ -247,8 +331,8 @@ export class DataRepository {
 
   getIdolNameMap(): Promise<Map<string, string>> {
     if (!this.idolNameMapPromise) {
-      this.idolNameMapPromise = this.getKeyValueMap('data/etc/idol-name.csv', 'name', 'trans').then(
-        (base) => {
+      this.idolNameMapPromise = this.getKeyValueMap('data/etc/idol-name.csv', 'name', 'trans')
+        .then((base) => {
           const expanded = new Map<string, string>(base);
           for (const [k, v] of base) {
             const compactK = k.replace(/[\s\u3000]+/g, '');
@@ -257,9 +341,15 @@ export class DataRepository {
               expanded.set(compactK, compactV);
             }
           }
+          if (expanded.size === 0) {
+            this.idolNameMapPromise = null;
+          }
           return expanded;
-        },
-      );
+        })
+        .catch(() => {
+          this.idolNameMapPromise = null;
+          return new Map<string, string>();
+        });
     }
     return this.idolNameMapPromise;
   }
@@ -279,7 +369,10 @@ export class DataRepository {
           if (id) map.set(id, row);
         }
         return map;
-      })().catch(() => new Map<string, Record<string, string>>());
+      })().catch(() => {
+        this.profileMapPromise = null;
+        return new Map<string, Record<string, string>>();
+      });
     }
     return this.profileMapPromise;
   }
@@ -297,9 +390,10 @@ export class DataRepository {
             return new TemplateTextMatcher({ textMap: new Map(), wordMaps: [], expMap: new Map() });
           }
           return new TemplateTextMatcher(compileTemplateCsv(csv, { nameMap: idolNameMap }));
-        })().catch(
-          () => new TemplateTextMatcher({ textMap: new Map(), wordMaps: [], expMap: new Map() }),
-        ),
+        })().catch(() => {
+          this.templatePromises.delete(relPath);
+          return new TemplateTextMatcher({ textMap: new Map(), wordMaps: [], expMap: new Map() });
+        }),
       );
     }
     return this.templatePromises.get(relPath)!;
@@ -324,7 +418,10 @@ export class DataRepository {
           }
         }
         return map;
-      })().catch(() => new Map<string, ImageRule>());
+      })().catch(() => {
+        this.imageMapPromise = null;
+        return new Map<string, ImageRule>();
+      });
     }
     return this.imageMapPromise;
   }
@@ -340,7 +437,10 @@ export class DataRepository {
           if (key && hash) map.set(key, hash);
         }
         return map;
-      })().catch(() => new Map<string, string>());
+      })().catch(() => {
+        this.pictureMapPromise = null;
+        return new Map<string, string>();
+      });
     }
     return this.pictureMapPromise;
   }
@@ -371,6 +471,7 @@ export class DataRepository {
     await this.cache.clear();
     writePreferredSource(null);
     this.activeSource = null;
+    this.failedSources.clear();
     this.manifestPromise = null;
     this.storyIndexPromise = null;
     this.pictureMapPromise = null;

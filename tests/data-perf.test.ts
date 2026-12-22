@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  DataRepository,
   fetchWithFallback,
   loadCachedTextFile,
   loadManifest,
@@ -129,5 +130,78 @@ describe('Data layer SWR caching and multi-CDN racing', () => {
     expect(res.fromCache).toBe(true);
     expect(res.source).toContain('stale');
     expect(res.text).toContain('主页');
+  });
+
+  it('uses staggered hedging when primary is slow and skips backup when primary is fast', async () => {
+    const fastCalls: string[] = [];
+    const fastRes = await fetchWithFallback('data/common.csv', {
+      sources: ['https://primary.example/', 'https://backup.example/'],
+      hedgeDelayMs: 60,
+      fetcher: async (url) => {
+        fastCalls.push(url);
+        return 'ok-primary';
+      },
+    });
+    expect(fastRes.source).toBe('https://primary.example/');
+    expect(fastCalls).toHaveLength(1);
+
+    const start = Date.now();
+    const slowRes = await fetchWithFallback('data/common.csv', {
+      sources: ['https://slow.example/', 'https://backup.example/'],
+      hedgeDelayMs: 30,
+      fetcher: async (url) => {
+        if (url.startsWith('https://slow.example/')) {
+          await new Promise((r) => setTimeout(r, 200));
+          return 'from-slow';
+        }
+        await new Promise((r) => setTimeout(r, 10));
+        return 'from-backup';
+      },
+    });
+    expect(slowRes.source).toBe('https://backup.example/');
+    expect(slowRes.text).toBe('from-backup');
+    expect(Date.now() - start).toBeLessThan(150);
+  });
+
+  it('evicts failed repository promises so transient timeouts self-heal instead of poisoning cache', async () => {
+    let failManifest = true;
+    let failCommon = true;
+    const repo = new DataRepository({
+      cache: new MemoryCache(),
+      customSource: 'https://mock.local/',
+      fetcher: async (url) => {
+        const clean = url.replace('https://mock.local/', '').split('?')[0];
+        if (clean === 'manifest.json') {
+          if (failManifest) throw new Error('transient manifest timeout');
+          return JSON.stringify(makeManifest('0.3.40'));
+        }
+        if (clean === 'data/common.csv') {
+          if (failCommon) throw new Error('transient common timeout');
+          return 'text,trans\nダブルカード,双点牌\n';
+        }
+        throw new Error(`404 ${clean}`);
+      },
+    });
+
+    // 1. Cold manifest failure must not poison manifestPromise forever
+    await expect(repo.getManifest()).rejects.toThrow('transient manifest timeout');
+    failManifest = false;
+    const loaded = await repo.getManifest();
+    expect(loaded.manifest.version).toBe('0.3.40');
+
+    // 2. Transient CSV timeout returns empty map once, then recovers cleanly on retry
+    const first = await repo.getCommonTextMap();
+    expect(first.size).toBe(0);
+    failCommon = false;
+    const second = await repo.getCommonTextMap();
+    expect(second.get('ダブルカード')).toBe('双点牌');
+
+    // 3. Mirror health tracking demotes failed mirror and promotes healthy backup
+    const multiRepo = new DataRepository({ cache: new MemoryCache(), customSource: null });
+    const [src0, src1] = multiRepo.getSources();
+    multiRepo.reportSourceFailure(src0);
+    expect(multiRepo.getActiveBaseUrl()).toBe(src1);
+    multiRepo.reportSourceSuccess(src0);
+    expect(multiRepo.getActiveBaseUrl()).toBe(src0);
   });
 });

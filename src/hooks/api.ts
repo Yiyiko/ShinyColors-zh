@@ -1745,19 +1745,42 @@ export function installApiHook(
   options: {
     targetArrayProto?: { push: typeof Array.prototype.push };
     detachGlobalOnFirstQueue?: boolean;
+    dispatchTimeoutMs?: number;
   } = {},
 ): HookInstallResult {
   const router = new ApiRouter();
   registerDefaultApiRoutes(router, ctx.repo, ctx.editor, ctx.translator);
+  const dispatchTimeoutMs = options.dispatchTimeoutMs ?? 3_500;
   const attachedDetail = 'queue instance attached (Array.prototype.push restored)';
   const result = installApiQueueInterceptor(getPageWindow(), {
     ...options,
     translator: async (method, path, body) => {
-      try {
-        await router.dispatch(method, path, body);
-      } catch (err) {
+      const dispatchPromise = router.dispatch(method, path, body).catch((err) => {
         ctx.diag.recordError('api', err);
+      });
+      if (dispatchTimeoutMs <= 0) {
+        await dispatchPromise;
+        return;
       }
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      await Promise.race([
+        dispatchPromise.finally(() => {
+          if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        }),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            timer = null;
+            ctx.diag.recordError(
+              'api',
+              new Error(`API translation timed out (${dispatchTimeoutMs}ms, fail-open): ${method} ${path}`),
+            );
+            resolve();
+          }, dispatchTimeoutMs);
+        }),
+      ]);
     },
     onAttached: () => ctx.diag.setHook('api', 'ok', attachedDetail),
   });

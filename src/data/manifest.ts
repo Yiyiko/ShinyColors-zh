@@ -70,6 +70,7 @@ export async function loadCachedTextFile(
     sources?: readonly string[];
     fetcher?: TextFetcher;
     timeoutMs?: number;
+    hedgeDelayMs?: number;
   },
 ): Promise<{ text: string; fromCache: boolean; source: string }> {
   const cached = await options.cache.get<string>(relPath).catch(() => null);
@@ -83,6 +84,7 @@ export async function loadCachedTextFile(
       queryHash: expectedHash,
       timeoutMs: options.timeoutMs,
       fetcher: options.fetcher,
+      hedgeDelayMs: options.hedgeDelayMs,
     });
     await options.cache.set(relPath, expectedHash, res.text);
     return { text: res.text, fromCache: false, source: res.source };

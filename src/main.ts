@@ -207,11 +207,24 @@ async function bootstrap(): Promise<void> {
     translator,
   });
 
-  // Do NOT block on ezgHandle.promise (which can wait 30s if window.ezg was cleared before defineProperty).
-  // Once webpack require is captured (~1s), AOBA can be retrieved immediately from module 77528.
-  const [reqRes, loadedManifest] = await Promise.all([
-    reqHandle.promise,
-    manifestPromise,
+  // Do NOT block on ezgHandle.promise (which can wait 30s if window.ezg was cleared before defineProperty),
+  // and do NOT block hook attachment indefinitely if cold manifest fetch is slow on weak networks.
+  // Wait for webpack require (~150-300ms), then give manifestPromise at most 1.2s grace for moduleHints.
+  const reqRes = await reqHandle.promise;
+  let manifestGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  const loadedManifest = await Promise.race([
+    manifestPromise.finally(() => {
+      if (manifestGraceTimer !== null) {
+        clearTimeout(manifestGraceTimer);
+        manifestGraceTimer = null;
+      }
+    }),
+    new Promise<null>((resolve) => {
+      manifestGraceTimer = setTimeout(() => {
+        manifestGraceTimer = null;
+        resolve(null);
+      }, 1_200);
+    }),
   ]);
 
   const capturedEzg = ezgHandle.getCurrent();

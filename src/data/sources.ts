@@ -125,6 +125,75 @@ function firstFulfilled<T>(promises: readonly Promise<T>[]): Promise<T> {
   });
 }
 
+function hedgedFetch(
+  relPath: string,
+  sources: readonly string[],
+  suffix: string,
+  timeoutMs: number,
+  hedgeDelayMs: number,
+  fetcher: TextFetcher,
+): Promise<FetchTextResult> {
+  return new Promise<FetchTextResult>((resolve, reject) => {
+    const errors: string[] = new Array(sources.length);
+    let settled = false;
+    let remaining = sources.length;
+    let nextIdx = 0;
+    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = (): void => {
+      if (hedgeTimer !== null) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+    };
+
+    const scheduleNext = (): void => {
+      clearTimer();
+      if (settled || nextIdx >= sources.length) return;
+      hedgeTimer = setTimeout(() => {
+        hedgeTimer = null;
+        launchNext();
+      }, hedgeDelayMs);
+    };
+
+    const launchNext = (): void => {
+      if (settled || nextIdx >= sources.length) return;
+      const idx = nextIdx++;
+      const source = sources[idx];
+      const url = joinUrl(source, relPath) + suffix;
+      if (nextIdx < sources.length) {
+        scheduleNext();
+      }
+      fetcher(url, timeoutMs).then(
+        (text) => {
+          if (!settled) {
+            settled = true;
+            clearTimer();
+            resolve({ source, url, text });
+          }
+        },
+        (err) => {
+          errors[idx] = `${source}: ${err instanceof Error ? err.message : String(err)}`;
+          remaining -= 1;
+          if (settled) return;
+          if (remaining === 0) {
+            clearTimer();
+            reject(new Error(`All data sources failed for "${relPath}": ${errors.join('; ')}`));
+            return;
+          }
+          // Current source failed early: immediately kick off the next unlaunched mirror
+          if (nextIdx < sources.length) {
+            clearTimer();
+            launchNext();
+          }
+        },
+      );
+    };
+
+    launchNext();
+  });
+}
+
 export async function fetchWithFallback(
   relPath: string,
   options: {
@@ -133,10 +202,11 @@ export async function fetchWithFallback(
     timeoutMs?: number;
     fetcher?: TextFetcher;
     race?: boolean;
+    hedgeDelayMs?: number;
   } = {},
 ): Promise<FetchTextResult> {
   const sources = options.sources ?? DATA_SOURCES;
-  const timeoutMs = options.timeoutMs ?? 6000;
+  const timeoutMs = options.timeoutMs ?? 10_000;
   const fetcher = options.fetcher ?? defaultTextFetcher;
   const suffix = options.queryHash ? `?v=${encodeURIComponent(options.queryHash)}` : '';
 
@@ -158,6 +228,10 @@ export async function fetchWithFallback(
         `All data sources failed for "${relPath}": ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  }
+
+  if (options.hedgeDelayMs && options.hedgeDelayMs > 0 && sources.length > 1) {
+    return hedgedFetch(relPath, sources, suffix, timeoutMs, options.hedgeDelayMs, fetcher);
   }
 
   const errors: string[] = [];

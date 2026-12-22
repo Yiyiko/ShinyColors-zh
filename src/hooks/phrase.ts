@@ -24,29 +24,59 @@ export async function installPhraseHook(ctx: HookContext): Promise<HookInstallRe
     return { name: 'phrase', status: 'notFound', detail: 'PHRASE module unavailable' };
   }
 
-  try {
-    const phraseMap = await ctx.repo.getPhraseMap();
-    if (phraseMap.size === 0) {
-      ctx.diag.setHook('phrase', 'ok', '0 entries (empty dictionary)');
-      return { name: 'phrase', status: 'ok', detail: '0 entries (empty dictionary)' };
-    }
+  let phraseMap: ReadonlyMap<string, string> = new Map();
+  let retrying = false;
 
-    let applied = 0;
-    if (mod._polyglot?.phrases) {
-      applied = mergePhrasesInto(mod._polyglot.phrases, phraseMap);
-    }
+  const schedulePhraseRetry = (): void => {
+    if (retrying || phraseMap.size > 0) return;
+    retrying = true;
+    void ctx.repo
+      .getPhraseMap()
+      .then((loaded) => {
+        if (loaded.size > 0) {
+          phraseMap = loaded;
+          if (mod._polyglot?.phrases) {
+            const applied = mergePhrasesInto(mod._polyglot.phrases, phraseMap);
+            ctx.diag.setHook('phrase', 'ok', `${applied} entries applied (recovered)`);
+          }
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        retrying = false;
+      });
+  };
 
-    if (typeof mod.init === 'function') {
-      const origInit = mod.init;
-      mod.init = function (phrases: Record<string, string>, ...rest: unknown[]) {
-        if (phrases && typeof phrases === 'object') {
+  // Wrap mod.init synchronously BEFORE awaiting dictionary download so early init() is never missed
+  if (typeof mod.init === 'function') {
+    const origInit = mod.init;
+    mod.init = function (phrases: Record<string, string>, ...rest: unknown[]) {
+      if (phrases && typeof phrases === 'object') {
+        if (phraseMap.size > 0) {
           const merged = { ...phrases };
           const count = mergePhrasesInto(merged, phraseMap);
           ctx.diag.setHook('phrase', 'ok', `${count} entries injected on init`);
           return origInit.call(this, merged, ...(rest as [string | null | undefined]));
         }
-        return origInit.call(this, phrases, ...(rest as [string | null | undefined]));
-      };
+        // Dictionary not yet ready (or previous attempt timed out): run original init and hot-patch when ready
+        const result = origInit.call(this, phrases, ...(rest as [string | null | undefined]));
+        schedulePhraseRetry();
+        return result;
+      }
+      return origInit.call(this, phrases, ...(rest as [string | null | undefined]));
+    };
+  }
+
+  try {
+    phraseMap = await ctx.repo.getPhraseMap();
+    if (phraseMap.size === 0) {
+      ctx.diag.setHook('phrase', 'ok', '0 entries (waiting for retry)');
+      return { name: 'phrase', status: 'ok', detail: '0 entries (waiting for retry)' };
+    }
+
+    let applied = 0;
+    if (mod._polyglot?.phrases) {
+      applied = mergePhrasesInto(mod._polyglot.phrases, phraseMap);
     }
 
     const detail =
