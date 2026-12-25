@@ -1,22 +1,38 @@
 import './styles.css';
 import {
+  buildGashaRecords,
+  formatShortIdolName,
+} from './analytics';
+import {
   DEFAULT_GATEWAY_URL,
   NOTICE_SYNC_CHANNEL,
   TAB_META,
+  getSeriesMeta,
   getTypeMeta,
   type AnnounceCatalogEntry,
   type AnnounceCatalogResponse,
   type AnnounceSearchIndexResponse,
   type AnnounceTabKey,
+  type CalendarLayoutKey,
+  type EnrichedGashaRecord,
+  type GashaScopeKey,
+  type GashaSeriesKey,
   type NoticeSyncPong,
   type NoticeSyncProgressState,
+  type ViewKey,
 } from './types';
+import {
+  renderAnalyticsView,
+  renderCalendarView,
+  renderSeriesArchiveView,
+} from './views';
 
 const PAGE_SIZE = 60;
 const GATEWAY_STORAGE_KEY = 'sczh:noticesSite:gatewayUrl';
 
 interface AppState {
   gatewayUrl: string;
+  activeView: ViewKey;
   items: AnnounceCatalogEntry[];
   catalogUpdatedAt: string;
   loadingCatalog: boolean;
@@ -24,6 +40,8 @@ interface AppState {
   searchTexts: Record<string, string>;
   searchIndexLoaded: boolean;
   searchIndexLoading: boolean;
+  gashaRecords: EnrichedGashaRecord[];
+  gashaRecordMap: Map<string, EnrichedGashaRecord>;
   activeTab: AnnounceTabKey | 'all';
   activeType: string | 'all';
   sortOrder: 'desc' | 'asc';
@@ -33,6 +51,18 @@ interface AppState {
   articleHtmlCache: Map<string, string>;
   articleLoading: boolean;
   articleError: string | null;
+  // Calendar / Series / Analytics view state
+  gashaScope: GashaScopeKey;
+  calLayout: CalendarLayoutKey;
+  calYear: string;
+  calSelectedSeries: Set<GashaSeriesKey>;
+  calIdol: string;
+  calUnit: string;
+  calSortOrder: 'desc' | 'asc';
+  activeSeries: GashaSeriesKey;
+  seriesSortOrder: 'desc' | 'asc';
+  matrixSort: 'unit' | 'total' | 'oldest';
+  // Sync state
   bridgeAvailable: boolean;
   bridgeVersion: string;
   gameTabPong: NoticeSyncPong | null;
@@ -60,6 +90,7 @@ function readInitialGatewayUrl(): string {
 
 const state: AppState = {
   gatewayUrl: readInitialGatewayUrl(),
+  activeView: 'timeline',
   items: [],
   catalogUpdatedAt: '',
   loadingCatalog: true,
@@ -67,6 +98,8 @@ const state: AppState = {
   searchTexts: {},
   searchIndexLoaded: false,
   searchIndexLoading: false,
+  gashaRecords: [],
+  gashaRecordMap: new Map(),
   activeTab: 'all',
   activeType: 'all',
   sortOrder: 'desc',
@@ -76,6 +109,16 @@ const state: AppState = {
   articleHtmlCache: new Map(),
   articleLoading: false,
   articleError: null,
+  gashaScope: 'core',
+  calLayout: 'month',
+  calYear: 'all',
+  calSelectedSeries: new Set(),
+  calIdol: 'all',
+  calUnit: 'all',
+  calSortOrder: 'desc',
+  activeSeries: 'casting',
+  seriesSortOrder: 'desc',
+  matrixSort: 'unit',
   bridgeAvailable: false,
   bridgeVersion: '',
   gameTabPong: null,
@@ -84,6 +127,39 @@ const state: AppState = {
   activeSyncRequestId: null,
   toastText: null,
 };
+
+function recomputeGashaRecords(): void {
+  const list = buildGashaRecords(state.items, state.searchTexts);
+  state.gashaRecords = list;
+  state.gashaRecordMap = new Map(list.map((r) => [r.item.id, r]));
+}
+
+function setView(view: ViewKey, updateHash = true): void {
+  state.activeView = view;
+  if (updateHash && !state.selectedId) {
+    const hash =
+      view === 'timeline'
+        ? location.pathname + location.search
+        : view === 'series'
+          ? `#view=series&s=${state.activeSeries}`
+          : `#view=${view}`;
+    history.replaceState(null, '', hash);
+  }
+  renderAll();
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function applyViewHashOnLoad(): void {
+  const h = location.hash;
+  if (!h || h.startsWith('#notice=')) return;
+  const params = new URLSearchParams(h.slice(1));
+  const v = params.get('view');
+  if (v === 'calendar' || v === 'series' || v === 'analytics' || v === 'timeline') {
+    state.activeView = v;
+  }
+  const s = params.get('s');
+  if (s) state.activeSeries = s as GashaSeriesKey;
+}
 
 let toastTimer: number | null = null;
 let searchDebounce: number | null = null;
@@ -242,6 +318,7 @@ async function fetchCatalog(bypassCache = false): Promise<number> {
     const data = (await resp.json()) as AnnounceCatalogResponse;
     state.items = Array.isArray(data.items) ? data.items : [];
     state.catalogUpdatedAt = data.updatedAt || '';
+    recomputeGashaRecords();
     state.loadingCatalog = false;
     renderAll();
 
@@ -270,12 +347,15 @@ async function fetchSearchIndex(bypassCache = false): Promise<void> {
     if (data && data.texts && typeof data.texts === 'object') {
       state.searchTexts = data.texts;
       state.searchIndexLoaded = true;
+      recomputeGashaRecords();
     }
   } catch {
     // Non-fatal: title + excerpt search still works
   } finally {
     state.searchIndexLoading = false;
-    if (state.query.trim()) renderMain();
+    if (state.query.trim() || state.activeView !== 'timeline' || state.items.length > 0) {
+      renderAll();
+    }
   }
 }
 
@@ -334,7 +414,13 @@ function closeArticle(): void {
   state.articleLoading = false;
   state.articleError = null;
   if (location.hash.startsWith('#notice=')) {
-    history.replaceState(null, '', location.pathname + location.search);
+    const restoreHash =
+      state.activeView === 'timeline'
+        ? location.pathname + location.search
+        : state.activeView === 'series'
+          ? `#view=series&s=${state.activeSeries}`
+          : `#view=${state.activeView}`;
+    history.replaceState(null, '', restoreHash);
   }
   renderModal();
 }
@@ -343,6 +429,11 @@ function syncHashSelection(): void {
   const m = location.hash.match(/^#notice=(\d+)$/);
   if (m && state.items.some((x) => x.id === m[1]) && state.selectedId !== m[1]) {
     void openArticle(m[1]);
+    return;
+  }
+  if (location.hash.startsWith('#view=')) {
+    applyViewHashOnLoad();
+    renderAll();
   }
 }
 
@@ -463,7 +554,11 @@ function ensureRootShell(): void {
   app.dataset.mounted = '1';
   app.innerHTML = `
     <header class="topbar" id="topbar"></header>
-    <div class="shell">
+    <div id="wide-view-wrap" class="wide-shell" style="display:none">
+      <div id="wide-sync-slot"></div>
+      <div id="wide-view-root"></div>
+    </div>
+    <div class="shell" id="timeline-shell">
       <aside class="sidebar" id="sidebar"></aside>
       <main class="main-col">
         <div id="sync-banner-slot"></div>
@@ -495,13 +590,20 @@ function renderTopbar(): void {
         : 'R2 公开浏览模式';
   const syncing = state.syncState?.status === 'running';
 
+  const viewNav: ReadonlyArray<{ key: ViewKey; label: string; badge?: string }> = [
+    { key: 'timeline', label: 'お知らせ一覧', badge: state.items.length ? String(state.items.length) : undefined },
+    { key: 'calendar', label: '系列カレンダー', badge: '2D' },
+    { key: 'series', label: '系列アーカイブ', badge: '1D' },
+    { key: 'analytics', label: '統計・分析' },
+  ];
+
   el.innerHTML = `
     <div class="topbar-inner">
       <div class="brand">
         <img class="brand-icon" src="https://shinycolors.enza.fun/icon_192x192.png" alt="SC" />
         <div>
           <h1 class="brand-title">シャニマス お知らせアーカイブ</h1>
-          <p class="brand-sub">ゲーム内公式お知らせ 原文時系列アーカイブ · 283 Studio R2</p>
+          <p class="brand-sub">公式お知らせ原文 · ガシャ系列カレンダー（上中下旬）· 統計分析 · 283 Studio R2</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -512,13 +614,34 @@ function renderTopbar(): void {
         }">
           <span class="dot"></span>${escapeHtml(statusText)}
         </span>
-        <button type="button" class="btn" id="btn-refresh-r2">刷新 R2</button>
-        <button type="button" class="btn btn-primary" id="btn-open-sync" ${syncing ? 'disabled' : ''}>
+        <button type="button" class="btn btn-sm" id="btn-refresh-r2">刷新 R2</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-open-sync" ${syncing ? 'disabled' : ''}>
           ${syncing ? '同步中...' : '同步官服公告'}
         </button>
-        <a class="btn" href="../" title="返回 ShinyColors-zh 汉化脚本安装页">汉化主页</a>
+        <a class="btn btn-sm" href="../" title="返回 ShinyColors-zh 汉化脚本安装页">汉化主页</a>
       </div>
     </div>
+    <nav class="view-nav-bar" aria-label="表示切替">
+      <div class="view-nav-inner">
+        ${viewNav
+          .map(
+            (nv) => `
+              <button type="button" class="view-nav-btn ${state.activeView === nv.key ? 'active' : ''}" data-view="${nv.key}">
+                <span>${escapeHtml(nv.label)}</span>
+                ${nv.badge ? `<span class="vn-badge">${escapeHtml(nv.badge)}</span>` : ''}
+              </button>
+            `,
+          )
+          .join('')}
+        ${
+          state.searchIndexLoading
+            ? '<span class="nav-index-hint">全文インデックス読込中…</span>'
+            : state.searchIndexLoaded
+              ? `<span class="nav-index-hint ok">全文・カード解析済 (${state.gashaRecords.length} ガシャ)</span>`
+              : ''
+        }
+      </div>
+    </nav>
   `;
 
   el.querySelector('#btn-refresh-r2')?.addEventListener('click', () => {
@@ -528,6 +651,11 @@ function renderTopbar(): void {
     state.syncPanelOpen = !state.syncPanelOpen;
     pingGameTab();
     renderSyncBanner();
+  });
+  el.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setView(btn.dataset.view as ViewKey);
+    });
   });
 }
 
@@ -613,7 +741,13 @@ function renderSidebar(): void {
 }
 
 function renderSyncBanner(): void {
-  const slot = document.getElementById('sync-banner-slot');
+  const slot = document.getElementById(
+    state.activeView === 'timeline' ? 'sync-banner-slot' : 'wide-sync-slot',
+  );
+  const otherSlot = document.getElementById(
+    state.activeView === 'timeline' ? 'wide-sync-slot' : 'sync-banner-slot',
+  );
+  if (otherSlot) otherSlot.innerHTML = '';
   if (!slot) return;
   if (!state.syncPanelOpen && state.syncState?.status !== 'running') {
     slot.innerHTML = '';
@@ -891,12 +1025,32 @@ function renderMain(): void {
             })
             .join('');
 
+          const gRec = state.gashaRecordMap.get(item.id);
+          const sMeta = gRec ? getSeriesMeta(gRec.series) : null;
+          const decadeBadge = gRec
+            ? `<span class="tab-mini">${gRec.decade === 'early' ? '上旬' : gRec.decade === 'mid' ? '中旬' : '下旬'}</span>`
+            : '';
+          const seriesBadge =
+            gRec && sMeta
+              ? `<button type="button" class="series-inline-tag" data-jump-series="${gRec.series}" style="background:${sMeta.bg};color:${sMeta.textColor};border-color:${sMeta.border}" title="クリックで「${escapeHtml(sMeta.label)}」の単系列アーカイブを開く">${escapeHtml(sMeta.shortLabel)}</button>`
+              : '';
+          const idolsBadge =
+            gRec && gRec.idols.length > 0
+              ? `<span class="tab-mini idol-mini">${escapeHtml(gRec.idols.slice(0, 3).map(formatShortIdolName).join('・'))}${gRec.idols.length > 3 ? ` +${gRec.idols.length - 3}` : ''}</span>`
+              : '';
+          const durBadge =
+            gRec && gRec.durationDays ? `<span class="tab-mini">${gRec.durationDays}日間</span>` : '';
+
           return `
             <article class="notice-card ${bannerUrl ? '' : 'no-banner'}" data-notice-id="${escapeHtml(item.id)}" tabindex="0" role="button">
               <div>
                 <div class="card-meta">
                   <span class="type-badge" style="background:${tm.bg};color:${tm.color};border-color:${tm.border};">${escapeHtml(tm.label)}</span>
+                  ${seriesBadge}
                   <span class="date-str">${escapeHtml(formatJstDateTime(item.openAt))} JST</span>
+                  ${decadeBadge}
+                  ${durBadge}
+                  ${idolsBadge}
                   ${tabBadges}
                   <span class="id-tag">#${escapeHtml(item.id)}</span>
                 </div>
@@ -929,6 +1083,17 @@ function renderMain(): void {
       : '';
 
   root.innerHTML = groupsHtml + loadMoreHtml;
+
+  root.querySelectorAll<HTMLButtonElement>('[data-jump-series]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sk = btn.dataset.jumpSeries as GashaSeriesKey | undefined;
+      if (sk) {
+        state.activeSeries = sk;
+        setView('series');
+      }
+    });
+  });
 
   root.querySelectorAll<HTMLElement>('[data-notice-id]').forEach((card) => {
     const id = card.dataset.noticeId;
@@ -1045,18 +1210,150 @@ function renderToast(): void {
   slot.innerHTML = state.toastText ? `<div class="toast">${escapeHtml(state.toastText)}</div>` : '';
 }
 
+function renderWideView(): void {
+  const wideWrap = document.getElementById('wide-view-wrap');
+  const wideRoot = document.getElementById('wide-view-root');
+  const timelineShell = document.getElementById('timeline-shell');
+  if (!wideWrap || !wideRoot || !timelineShell) return;
+
+  if (state.activeView === 'timeline') {
+    wideWrap.style.display = 'none';
+    timelineShell.style.display = 'grid';
+    return;
+  }
+
+  timelineShell.style.display = 'none';
+  wideWrap.style.display = 'block';
+
+  if (state.loadingCatalog && state.items.length === 0) {
+    wideRoot.innerHTML = `<div class="empty-state"><h3>R2 からお知らせカタログを読み込み中…</h3><p>${escapeHtml(state.gatewayUrl)}</p></div>`;
+    return;
+  }
+
+  if (state.activeView === 'calendar') {
+    renderCalendarView(wideRoot, {
+      gatewayUrl: state.gatewayUrl,
+      allGashaRecords: state.gashaRecords,
+      scope: state.gashaScope,
+      layout: state.calLayout,
+      yearFilter: state.calYear,
+      selectedSeries: state.calSelectedSeries,
+      idolFilter: state.calIdol,
+      unitFilter: state.calUnit,
+      sortOrder: state.calSortOrder,
+      onScopeChange: (scope) => {
+        state.gashaScope = scope;
+        renderWideView();
+      },
+      onLayoutChange: (layout) => {
+        state.calLayout = layout;
+        renderWideView();
+      },
+      onYearChange: (year) => {
+        state.calYear = year;
+        renderWideView();
+      },
+      onToggleSeries: (series) => {
+        if (state.calSelectedSeries.has(series)) state.calSelectedSeries.delete(series);
+        else state.calSelectedSeries.add(series);
+        renderWideView();
+      },
+      onSoloSeries: (series) => {
+        state.calSelectedSeries.clear();
+        if (series) state.calSelectedSeries.add(series);
+        renderWideView();
+      },
+      onIdolChange: (idol) => {
+        state.calIdol = idol;
+        renderWideView();
+      },
+      onUnitChange: (unit) => {
+        state.calUnit = unit;
+        renderWideView();
+      },
+      onSortToggle: () => {
+        state.calSortOrder = state.calSortOrder === 'desc' ? 'asc' : 'desc';
+        renderWideView();
+      },
+      onOpenNotice: (id) => void openArticle(id),
+      onJumpToSeries: (series) => {
+        state.activeSeries = series;
+        setView('series');
+      },
+    });
+    return;
+  }
+
+  if (state.activeView === 'series') {
+    renderSeriesArchiveView(wideRoot, {
+      gatewayUrl: state.gatewayUrl,
+      allGashaRecords: state.gashaRecords,
+      activeSeries: state.activeSeries,
+      sortOrder: state.seriesSortOrder,
+      onSelectSeries: (series) => {
+        state.activeSeries = series;
+        history.replaceState(null, '', `#view=series&s=${series}`);
+        renderWideView();
+      },
+      onSortToggle: () => {
+        state.seriesSortOrder = state.seriesSortOrder === 'desc' ? 'asc' : 'desc';
+        renderWideView();
+      },
+      onOpenNotice: (id) => void openArticle(id),
+      onFilterCalendar: (series) => {
+        state.calSelectedSeries.clear();
+        state.calSelectedSeries.add(series);
+        state.gashaScope = 'all';
+        setView('calendar');
+      },
+    });
+    return;
+  }
+
+  renderAnalyticsView(wideRoot, {
+    allItems: state.items,
+    allGashaRecords: state.gashaRecords,
+    scope: state.gashaScope,
+    matrixSort: state.matrixSort,
+    onScopeChange: (scope) => {
+      state.gashaScope = scope;
+      renderWideView();
+    },
+    onMatrixSortChange: (sort) => {
+      state.matrixSort = sort;
+      renderWideView();
+    },
+    onJumpToSeries: (series) => {
+      state.activeSeries = series;
+      setView('series');
+    },
+    onJumpToIdolCalendar: (idolFullName) => {
+      state.calIdol = idolFullName;
+      state.calUnit = 'all';
+      state.calYear = 'all';
+      state.calSelectedSeries.clear();
+      state.gashaScope = 'core';
+      setView('calendar');
+    },
+  });
+}
+
 function renderAll(): void {
   ensureRootShell();
   renderTopbar();
-  renderSidebar();
+  renderWideView();
+  if (state.activeView === 'timeline') {
+    renderSidebar();
+    renderControls();
+    renderMain();
+  }
   renderSyncBanner();
-  renderControls();
-  renderMain();
   renderModal();
   renderToast();
 }
 
 // --- Bootstrap ---
+applyViewHashOnLoad();
 ensureRootShell();
 renderAll();
 pingGameTab();
