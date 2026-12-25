@@ -86,9 +86,10 @@ export function renderStackedColumnChartSvg(
     `);
   });
 
+  const svgStyle = data.length > 14 ? `min-width:${width}px` : 'width:100%;height:auto';
   return `
     <div class="svg-scroll">
-      <svg class="chart-svg" viewBox="0 0 ${width} ${height}" style="min-width:${width}px" role="img">
+      <svg class="chart-svg" viewBox="0 0 ${width} ${height}" style="${svgStyle}" role="img">
         ${gridLines.join('')}
         ${bars.join('')}
       </svg>

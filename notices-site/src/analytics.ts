@@ -232,19 +232,29 @@ export function extractPeriodFromBody(
 ): { endDateStr: string | null; durationDays: number | null } {
   if (!body) return { endDateStr: null, durationDays: null };
 
-  // Prefer explicit standalone `開催期間` (skipping ミッションの開催期間 / 受け取り期間 / 1-day intro dates)
+  // Prefer explicit `ガシャ開催期間` first, then standalone `開催期間` (skipping ミッション/受け取り/1-day intro dates)
   let m: RegExpExecArray | null = null;
-  const headerRe = /(?:^|[\s。！])開催期間\s*[:：]?\s*/g;
-  let hm: RegExpExecArray | null;
-  while ((hm = headerRe.exec(body)) !== null) {
-    const startIdx = hm.index + hm[0].length;
-    const prefix = body.slice(Math.max(0, hm.index - 8), hm.index + 2);
-    if (/ミッション|受け取り|受取|交換/.test(prefix)) continue;
-    const slice = body.slice(startIdx, startIdx + 90);
-    const localMatch = PERIOD_RE.exec(slice);
+  const gashaHeaderRe = /ガシャ開催期間\s*[:：]?\s*/g;
+  let gm: RegExpExecArray | null;
+  while ((gm = gashaHeaderRe.exec(body)) !== null) {
+    const localMatch = PERIOD_RE.exec(body.slice(gm.index + gm[0].length, gm.index + gm[0].length + 95));
     if (localMatch) {
       m = localMatch;
       break;
+    }
+  }
+  if (!m) {
+    const headerRe = /(?:^|[\s。！])開催期間\s*[:：]?\s*/g;
+    let hm: RegExpExecArray | null;
+    while ((hm = headerRe.exec(body)) !== null) {
+      const startIdx = hm.index + hm[0].length;
+      const prefix = body.slice(Math.max(0, hm.index - 8), hm.index + 2);
+      if (/ミッション|受け取り|受取|交換/.test(prefix)) continue;
+      const localMatch = PERIOD_RE.exec(body.slice(startIdx, startIdx + 95));
+      if (localMatch) {
+        m = localMatch;
+        break;
+      }
     }
   }
   if (!m) {
@@ -289,7 +299,12 @@ export function extractCardsAndIdols(
 ): { cards: ExtractedCard[]; idols: string[]; units: string[] } {
   const cards: ExtractedCard[] = [];
   const pushCard = (rarity: string, cardTitle: string, idolFull: string) => {
-    if (!cards.some((c) => c.cardTitle === cardTitle && c.idol === idolFull)) {
+    const normKey = cardTitle.replace(/[\s\u3000]+/g, ' ').trim();
+    if (
+      !cards.some(
+        (c) => c.cardTitle.replace(/[\s\u3000]+/g, ' ').trim() === normKey && c.idol === idolFull,
+      )
+    ) {
       cards.push({ rarity, cardTitle, idol: idolFull });
     }
   };

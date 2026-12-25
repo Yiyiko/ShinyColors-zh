@@ -124,10 +124,18 @@ describe('notices-site gasha series analytics engine', () => {
     expect(csv).toContain('prelude,前奏');
     expect(csv).toContain('櫻木真乃');
 
-    // Birthday intro contains a 1-day range before the real 2-day 開催期間 header
-    const bdBody = '2026年12月25日 ～ 2026年12月25日 ログインボーナス 開催期間 2026年12月25日 0:00 ～ 2026年12月26日 23:59まで（予定）';
+    // Birthday intro contains a 1-day range and uses `ガシャ開催期間` for the real 2-day window
+    const bdBody = '2026年12月25日 ～ 2026年12月25日 特別称号獲得ミッションの開催期間 2026年12月25日 ～ 2026年12月26日 ガシャ開催期間 2026年12月25日 0:00 ～ 2026年12月26日 23:59まで（予定）';
     const bdPeriod = extractPeriodFromBody(bdBody, Date.parse('2026-12-25T00:00:00+09:00') / 1000);
     expect(bdPeriod.endDateStr).toBe('2026/12/26');
     expect(bdPeriod.durationDays).toBe(2);
+
+    // Full-width vs half-width spaces in card titles must deduplicate cleanly
+    const dupCard = extractCardsAndIdols(
+      'REFRAC7IONS～【これが「　」の選択！】八宮 めぐる～',
+      'S-SSR【これが「 」の選択！】八宮 めぐるが新登場！',
+      'refrac7ions',
+    );
+    expect(dupCard.cards).toHaveLength(1);
   });
 });
