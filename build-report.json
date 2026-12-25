@@ -1,0 +1,517 @@
+{
+  "version": "0.3.41",
+  "generatedAt": "2026-12-25T20:30:16.177Z",
+  "upstreamCommit": "27995f813d45efbd62f51a295b4cc6ed3cb27271",
+  "stats": {
+    "stories": 11142,
+    "upstreamStories": 5658,
+    "localStories": 0,
+    "aiStories": 5484,
+    "patchedStories": 302,
+    "patchedStoryRows": 863,
+    "supersededAiCount": 83,
+    "skippedNoInfoCount": 0,
+    "pictures": 87,
+    "indexedFiles": 345
+  },
+  "supersededAi": [
+    {
+      "infoPath": "produce_events/200202301.json",
+      "aiFile": "data/ai/story/produce_events/200202301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/01_私がMCアシスタント……ですか？_200202301.csv"
+    },
+    {
+      "infoPath": "produce_events/200202302.json",
+      "aiFile": "data/ai/story/produce_events/200202302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/02_このたびは風野へ指名での依頼をくださいまして 本当にありがとうございます_200202302.csv"
+    },
+    {
+      "infoPath": "produce_events/200202303.json",
+      "aiFile": "data/ai/story/produce_events/200202303.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/03_（……？ いい匂いがするぞ。キッチンか？）_200202303.csv"
+    },
+    {
+      "infoPath": "produce_events/200202304.json",
+      "aiFile": "data/ai/story/produce_events/200202304.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/04_今日から収録ですね。１日２回、２日間にわたりますが よろしくお願いします_200202304.csv"
+    },
+    {
+      "infoPath": "produce_events/200202311.json",
+      "aiFile": "data/ai/story/produce_events/200202311.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/11_撮影、思ったより時間が押さなくてよかったよ 灯織、本当にお疲れ様_200202311.csv"
+    },
+    {
+      "infoPath": "produce_events/200202312.json",
+      "aiFile": "data/ai/story/produce_events/200202312.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/12_あれ、灯織…… どうしてここに？_200202312.csv"
+    },
+    {
+      "infoPath": "produce_events/200302101.json",
+      "aiFile": "data/ai/story/produce_events/200302101.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【寄り道ブラウジング】八宮めぐる/01_──……_200302101.csv"
+    },
+    {
+      "infoPath": "produce_events/200302102.json",
+      "aiFile": "data/ai/story/produce_events/200302102.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【寄り道ブラウジング】八宮めぐる/02_──うん、台詞も全部合ってるよ_200302102.csv"
+    },
+    {
+      "infoPath": "produce_events/200302111.json",
+      "aiFile": "data/ai/story/produce_events/200302111.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【寄り道ブラウジング】八宮めぐる/11_おはよう、プロデューサー！_200302111.csv"
+    },
+    {
+      "infoPath": "produce_events/200302201.json",
+      "aiFile": "data/ai/story/produce_events/200302201.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/01_【激励エーリアル】八宮めぐる_200302201.csv"
+    },
+    {
+      "infoPath": "produce_events/200302202.json",
+      "aiFile": "data/ai/story/produce_events/200302202.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/02_【激励エーリアル】八宮めぐる_200302202.csv"
+    },
+    {
+      "infoPath": "produce_events/200302203.json",
+      "aiFile": "data/ai/story/produce_events/200302203.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/03_【激励エーリアル】八宮めぐる_200302203.csv"
+    },
+    {
+      "infoPath": "produce_events/200302204.json",
+      "aiFile": "data/ai/story/produce_events/200302204.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/04_【激励エーリアル】八宮めぐる_200302204.csv"
+    },
+    {
+      "infoPath": "produce_events/200302211.json",
+      "aiFile": "data/ai/story/produce_events/200302211.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/11_【激励エーリアル】八宮めぐる_200302211.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100101.json",
+      "aiFile": "data/ai/story/produce_events/3000100101.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/01_────……っ_3000100101.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100102.json",
+      "aiFile": "data/ai/story/produce_events/3000100102.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/02_カメラ５秒前ー ４、３…………_3000100102.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100103.json",
+      "aiFile": "data/ai/story/produce_events/3000100103.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/03_────えっ……_3000100103.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100104.json",
+      "aiFile": "data/ai/story/produce_events/3000100104.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/04_では、この流れでいきますので、 本番よろしくお願いします_3000100104.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100105.json",
+      "aiFile": "data/ai/story/produce_events/3000100105.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/05_真乃はあとどれくらいー？_3000100105.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100106.json",
+      "aiFile": "data/ai/story/produce_events/3000100106.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/06_お泊まり、なんだか久々……っ_3000100106.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100107.json",
+      "aiFile": "data/ai/story/produce_events/3000100107.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/07_おはようございます_3000100107.csv"
+    },
+    {
+      "infoPath": "produce_events/300202501.json",
+      "aiFile": "data/ai/story/produce_events/300202501.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【天に寂寥】風野灯織/01_────ねぇねぇ、見て！ この看板！_300202501.csv"
+    },
+    {
+      "infoPath": "produce_events/300302801.json",
+      "aiFile": "data/ai/story/produce_events/300302801.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【ふたりのりビークル】八宮めぐる/01_──ということですので、よろしければ_300302801.csv"
+    },
+    {
+      "infoPath": "produce_events/300302901.json",
+      "aiFile": "data/ai/story/produce_events/300302901.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【向こう側の君へ】八宮めぐる/01_──それで、こっちが ふたりが出演するCMの資料_300302901.csv"
+    },
+    {
+      "infoPath": "produce_events/300302902.json",
+      "aiFile": "data/ai/story/produce_events/300302902.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【向こう側の君へ】八宮めぐる/02_んん？ ねぇねぇ灯織 この絵の説明に書いてある、テンペラって知ってる？_300302902.csv"
+    },
+    {
+      "infoPath": "produce_events/300303001.json",
+      "aiFile": "data/ai/story/produce_events/300303001.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【支え合えばどこまでも】八宮めぐる/01_シューズのコーナー…… あ、新作増えてる！_300303001.csv"
+    },
+    {
+      "infoPath": "produce_events/300303002.json",
+      "aiFile": "data/ai/story/produce_events/300303002.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【支え合えばどこまでも】八宮めぐる/02_いいお天気……_300303002.csv"
+    },
+    {
+      "infoPath": "produce_events/302801301.json",
+      "aiFile": "data/ai/story/produce_events/302801301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/01_んん？ 怪しい……_302801301.csv"
+    },
+    {
+      "infoPath": "produce_events/302801302.json",
+      "aiFile": "data/ai/story/produce_events/302801302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/02_はるき、翼くん、移動しよう！ ショーワールドのほうで猫の目撃情報が増えてきた！_302801302.csv"
+    },
+    {
+      "infoPath": "produce_events/200202301.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/01_私がMCアシスタント……ですか？_200202301.csv"
+    },
+    {
+      "infoPath": "produce_events/200202302.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/02_このたびは風野へ指名での依頼をくださいまして 本当にありがとうございます_200202302.csv"
+    },
+    {
+      "infoPath": "produce_events/200202303.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202303.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/03_（……？ いい匂いがするぞ。キッチンか？）_200202303.csv"
+    },
+    {
+      "infoPath": "produce_events/200202304.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202304.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/04_今日から収録ですね。１日２回、２日間にわたりますが よろしくお願いします_200202304.csv"
+    },
+    {
+      "infoPath": "produce_events/200202311.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202311.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/11_撮影、思ったより時間が押さなくてよかったよ 灯織、本当にお疲れ様_200202311.csv"
+    },
+    {
+      "infoPath": "produce_events/200202312.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200202312.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【胸の奥に灯る】風野灯織/12_あれ、灯織…… どうしてここに？_200202312.csv"
+    },
+    {
+      "infoPath": "produce_events/200302101.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302101.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【寄り道ブラウジング】八宮めぐる/01_──……_200302101.csv"
+    },
+    {
+      "infoPath": "produce_events/200302102.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302102.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【寄り道ブラウジング】八宮めぐる/02_──うん、台詞も全部合ってるよ_200302102.csv"
+    },
+    {
+      "infoPath": "produce_events/200302111.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302111.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【寄り道ブラウジング】八宮めぐる/11_おはよう、プロデューサー！_200302111.csv"
+    },
+    {
+      "infoPath": "produce_events/200302201.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302201.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/01_【激励エーリアル】八宮めぐる_200302201.csv"
+    },
+    {
+      "infoPath": "produce_events/200302202.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302202.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/02_【激励エーリアル】八宮めぐる_200302202.csv"
+    },
+    {
+      "infoPath": "produce_events/200302203.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302203.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/03_【激励エーリアル】八宮めぐる_200302203.csv"
+    },
+    {
+      "infoPath": "produce_events/200302204.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302204.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/04_【激励エーリアル】八宮めぐる_200302204.csv"
+    },
+    {
+      "infoPath": "produce_events/200302211.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/200302211.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【激励エーリアル】八宮めぐる/11_【激励エーリアル】八宮めぐる_200302211.csv"
+    },
+    {
+      "infoPath": "produce_events/202301601.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/202301601.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/市川雛菜/【who are u？】市川雛菜/01_第1話-U don't know me_202301601.csv"
+    },
+    {
+      "infoPath": "produce_events/202301602.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/202301602.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/市川雛菜/【who are u？】市川雛菜/02_第2話-I want 2 know_202301602.csv"
+    },
+    {
+      "infoPath": "produce_events/202301611.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/202301611.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/市川雛菜/【who are u？】市川雛菜/11_第3話-I can feel y♡u_202301611.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100101.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/3000100101.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/01_────……っ_3000100101.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100102.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/3000100102.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/02_カメラ５秒前ー ４、３…………_3000100102.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100103.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/3000100103.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/03_────えっ……_3000100103.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100104.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/3000100104.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/04_では、この流れでいきますので、 本番よろしくお願いします_3000100104.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100105.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/3000100105.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/05_真乃はあとどれくらいー？_3000100105.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100106.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/3000100106.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/06_お泊まり、なんだか久々……っ_3000100106.csv"
+    },
+    {
+      "infoPath": "produce_events/3000100107.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/3000100107.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/illumination STARS/A.X.E.8.編 (AXE8)/07_おはようございます_3000100107.csv"
+    },
+    {
+      "infoPath": "produce_events/300202501.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300202501.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【天に寂寥】風野灯織/01_────ねぇねぇ、見て！ この看板！_300202501.csv"
+    },
+    {
+      "infoPath": "produce_events/300302801.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300302801.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【ふたりのりビークル】八宮めぐる/01_──ということですので、よろしければ_300302801.csv"
+    },
+    {
+      "infoPath": "produce_events/300302901.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300302901.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【向こう側の君へ】八宮めぐる/01_──それで、こっちが ふたりが出演するCMの資料_300302901.csv"
+    },
+    {
+      "infoPath": "produce_events/300302902.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300302902.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【向こう側の君へ】八宮めぐる/02_んん？ ねぇねぇ灯織 この絵の説明に書いてある、テンペラって知ってる？_300302902.csv"
+    },
+    {
+      "infoPath": "produce_events/300303001.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303001.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【支え合えばどこまでも】八宮めぐる/01_シューズのコーナー…… あ、新作増えてる！_300303001.csv"
+    },
+    {
+      "infoPath": "produce_events/300303002.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303002.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【支え合えばどこまでも】八宮めぐる/02_いいお天気……_300303002.csv"
+    },
+    {
+      "infoPath": "produce_events/300303101.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303101.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【これが「 」の選択！】八宮めぐる/01_第1話_300303101.csv"
+    },
+    {
+      "infoPath": "produce_events/300303102.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303102.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【これが「 」の選択！】八宮めぐる/02_第2話_300303102.csv"
+    },
+    {
+      "infoPath": "produce_events/300303103.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303103.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【これが「 」の選択！】八宮めぐる/03_第3話_300303103.csv"
+    },
+    {
+      "infoPath": "produce_events/300303104.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/300303104.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/八宮めぐる/【これが「 」の選択！】八宮めぐる/04_第4話_300303104.csv"
+    },
+    {
+      "infoPath": "produce_events/301402901.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/301402901.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/大崎甘奈/【待命名新卡 大崎甘奈】大崎甘奈/01_第1話_301402901.csv"
+    },
+    {
+      "infoPath": "produce_events/301503001.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/301503001.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/大崎甜花/【待命名新卡 大崎甜花】大崎甜花/01_第1話_301503001.csv"
+    },
+    {
+      "infoPath": "produce_events/302801301.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/302801301.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/01_んん？ 怪しい……_302801301.csv"
+    },
+    {
+      "infoPath": "produce_events/302801302.json",
+      "aiFile": "data/upstream/.upstream-ai/story/produce_events/302801302.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/風野灯織/【探偵は二面相】郁田はるき/02_はるき、翼くん、移動しよう！ ショーワールドのほうで猫の目撃情報が増えてきた！_302801302.csv"
+    },
+    {
+      "infoPath": "special_communications/490290014.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290014.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/14_結華、上着から何か落ちたような…… あ、鍵か？_490290014.csv"
+    },
+    {
+      "infoPath": "special_communications/490290015.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290015.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/15_Ｐたん♪_490290015.csv"
+    },
+    {
+      "infoPath": "special_communications/490290016.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290016.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/16_プロデューサーさん…… これを……_490290016.csv"
+    },
+    {
+      "infoPath": "special_communications/490290017.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290017.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/17_しん……しん……_490290017.csv"
+    },
+    {
+      "infoPath": "special_communications/490290018.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290018.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/18_（ご両親にはヒアリング済、まおちゃんにも話を 聞くことができたから、学校で流行ってる_490290018.csv"
+    },
+    {
+      "infoPath": "special_communications/490290019.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290019.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/19_プロデューサーさんプロデューサーさん！_490290019.csv"
+    },
+    {
+      "infoPath": "special_communications/490290020.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290020.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/20_クリスマスシーズンのチョコも力作揃いで──！_490290020.csv"
+    },
+    {
+      "infoPath": "special_communications/490290021.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290021.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/21_メリークリスマス！ ──これ、受け取ってくれ_490290021.csv"
+    },
+    {
+      "infoPath": "special_communications/490290022.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290022.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/22_──あのさ、 プロデューサーってどんな感じのドライヤー使ってる？_490290022.csv"
+    },
+    {
+      "infoPath": "special_communications/490290023.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290023.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/23_──わ、ヘアブラシだ……！_490290023.csv"
+    },
+    {
+      "infoPath": "special_communications/490290026.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290026.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/26_──……_490290026.csv"
+    },
+    {
+      "infoPath": "special_communications/490290027.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290027.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/27_──……ふふ……っ_490290027.csv"
+    },
+    {
+      "infoPath": "special_communications/490290048.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290048.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/48_…………_490290048.csv"
+    },
+    {
+      "infoPath": "special_communications/490290049.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290049.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/49_……これ、 クレンジングオイルです？_490290049.csv"
+    },
+    {
+      "infoPath": "special_communications/490290050.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290050.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/50_（美琴のプレゼント、ちょっと難しいんだよな…… あまり物欲があるタイプでもないし……_490290050.csv"
+    },
+    {
+      "infoPath": "special_communications/490290051.json",
+      "aiFile": "data/upstream/.upstream-ai/story/special_communications/490290051.csv",
+      "winnerTier": "upstream",
+      "winnerFile": "data/upstream/story/特别剧情/2026クリスマス スペシャルコミュ (2026圣诞剧情)/51_…………────_490290051.csv"
+    }
+  ]
+}
