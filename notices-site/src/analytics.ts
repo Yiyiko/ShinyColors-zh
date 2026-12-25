@@ -33,15 +33,15 @@ export interface IdolInfo {
 }
 
 export const UNITS: readonly UnitInfo[] = [
-  { id: 'illumination', name: 'イルミネーションスターズ', cnName: '闪耀之星 (illumination STARS)', shortName: '闪耀之星', color: '#eab308' },
-  { id: 'lantica', name: 'アンティーカ', cnName: '安提卡 (L\'Antica)', shortName: '安提卡', color: '#7c3aed' },
-  { id: 'hokura', name: '放課後クライマックスガールズ', cnName: '放学后高潮女孩 (放クラ)', shortName: '放クラ', color: '#f97316' },
-  { id: 'alstroemeria', name: 'アルストロメリア', cnName: '阿尔斯特罗梅利亚 (ALSTROEMERIA)', shortName: '甜花组', color: '#ec4899' },
-  { id: 'straylight', name: 'ストレイライト', cnName: '迷途之光 (Straylight)', shortName: '迷途之光', color: '#ef4444' },
-  { id: 'noctchill', name: 'ノクチル', cnName: '夜曲 (noctchill)', shortName: '夜曲', color: '#0ea5e9' },
+  { id: 'illumination', name: 'イルミネーションスターズ', cnName: 'illumination STARS', shortName: 'illumination STARS', color: '#eab308' },
+  { id: 'lantica', name: 'アンティーカ', cnName: 'L\'Antica', shortName: 'L\'Antica', color: '#7c3aed' },
+  { id: 'hokura', name: '放課後クライマックスガールズ', cnName: '放课后Climax Girls', shortName: '放课后Climax Girls', color: '#f97316' },
+  { id: 'alstroemeria', name: 'アルストロメリア', cnName: 'ALSTROEMERIA', shortName: 'ALSTROEMERIA', color: '#ec4899' },
+  { id: 'straylight', name: 'ストレイライト', cnName: 'Straylight', shortName: 'Straylight', color: '#ef4444' },
+  { id: 'noctchill', name: 'ノクチル', cnName: 'noctchill', shortName: 'noctchill', color: '#0ea5e9' },
   { id: 'shhis', name: 'シーズ', cnName: 'SHHis', shortName: 'SHHis', color: '#10b981' },
   { id: 'cometik', name: 'コメティック', cnName: 'CoMETIK', shortName: 'CoMETIK', color: '#6366f1' },
-  { id: 'staff', name: '283プロ 事務', cnName: '283事务所 事务员', shortName: '事务员', color: '#64748b' },
+  { id: 'staff', name: '283プロ 事務', cnName: '283事务所', shortName: '事务', color: '#64748b' },
 ];
 
 export const UNIT_MAP: Record<string, UnitInfo> = Object.fromEntries(

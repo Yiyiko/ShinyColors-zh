@@ -58,7 +58,7 @@ function statusBadgeHtml(status: SeriesStatsRow['status'], daysSinceLast: number
 function formatModFlags(rec: EnrichedGashaRecord): string {
   const tags: string[] = [];
   if (rec.flags.isRerun) tags.push('<span class="flag-mini fl-rerun">复刻</span>');
-  if (rec.flags.isPaid) tags.push('<span class="flag-mini fl-paid">付费</span>');
+  if (rec.flags.isPaid) tags.push('<span class="flag-mini fl-paid">有偿</span>');
   if (rec.flags.isCollab) tags.push('<span class="flag-mini fl-collab">联动</span>');
   if (rec.flags.isStepUp && !rec.flags.isPaid) tags.push('<span class="flag-mini">阶梯</span>');
   return tags.join('');
@@ -929,9 +929,9 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
         <div class="kpi-sub">主轴新登场 ${coreCount} 期</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-k">付费限定占比</div>
+        <div class="kpi-k">有偿限定占比</div>
         <div class="kpi-v">${ctx.allGashaRecords.length ? Math.round((paidCount / ctx.allGashaRecords.length) * 100) : 0}<small>%</small></div>
-        <div class="kpi-sub">付费池 ${paidCount} / 复刻 ${rerunCount} 条</div>
+        <div class="kpi-sub">有偿池 ${paidCount} / 复刻 ${rerunCount} 条</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-k">收录卡池系列</div>

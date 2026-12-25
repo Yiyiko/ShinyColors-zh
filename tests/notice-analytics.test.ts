@@ -121,7 +121,7 @@ describe('notices-site gasha series analytics engine', () => {
     expect(maint.topSlot).toEqual({ dow: 3, hour: 12, count: 1 }); // Wednesday 12:00 JST
 
     const csv = serializeGashaCsv(records);
-    expect(csv).toContain('prelude,前奏');
+    expect(csv).toContain('prelude,序曲');
     expect(csv).toContain('櫻木真乃');
 
     // Birthday intro contains a 1-day range and uses `ガシャ開催期間` for the real 2-day window
