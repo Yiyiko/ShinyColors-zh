@@ -122,7 +122,17 @@ describe('notices-site gasha series analytics engine', () => {
 
     const csv = serializeGashaCsv(records);
     expect(csv).toContain('prelude,序曲');
-    expect(csv).toContain('櫻木真乃');
+    expect(csv).toContain('樱木真乃');
+    expect(csv).toContain('八宫巡');
+
+    // Confirm 郁田はるき maps to community-standard 郁田阳希
+    const harukiCsv = serializeGashaCsv(
+      buildGashaRecords(
+        [makeEntry('301', 'My Songs Collection 開催！', 'gasha', '2024-12-13T15:00:00')],
+        { '301': '開催期間 2024年12月13日 ～ 2024年12月20日 【流星パレット】郁田 はるき' },
+      ),
+    );
+    expect(harukiCsv).toContain('郁田阳希');
 
     // Birthday intro contains a 1-day range and uses `ガシャ開催期間` for the real 2-day window
     const bdBody = '2026年12月25日 ～ 2026年12月25日 特別称号獲得ミッションの開催期間 2026年12月25日 ～ 2026年12月26日 ガシャ開催期間 2026年12月25日 0:00 ～ 2026年12月26日 23:59まで（予定）';

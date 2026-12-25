@@ -261,7 +261,7 @@ function renderMonthDecadeMatrix(buckets: ReturnType<typeof buildMonthlyBuckets>
         const tipLines = [
           `[${meta.label}] ${rec.item.title}`,
           `期间：${rec.openDateStr}${rec.endDateStr ? ` ～ ${rec.endDateStr}（${rec.durationDays}天）` : ''} JST`,
-          rec.cards.length ? `对象：${rec.cards.map((c) => `${c.rarity}${c.cardTitle}${c.idol}`).join(' / ')}` : '',
+          rec.cards.length ? `对象：${rec.cards.map((c) => `${c.rarity}${c.cardTitle}${formatCnIdolName(c.idol)}`).join(' / ')}` : '',
         ].filter(Boolean);
 
         return `
@@ -1067,8 +1067,9 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       endDateJST: r.endDateStr,
       durationDays: r.durationDays,
       flags: r.flags,
-      idols: r.idols,
-      cards: r.cards,
+      idols: r.idols.map(formatCnIdolName),
+      idolsJp: r.idols,
+      cards: r.cards.map((c) => ({ ...c, idolCn: formatCnIdolName(c.idol) })),
     }));
     downloadBlob(
       `shinycolors-gasha-${ctx.scope}.json`,

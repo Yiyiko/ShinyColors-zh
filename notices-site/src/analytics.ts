@@ -76,7 +76,7 @@ export const IDOLS: readonly IdolInfo[] = [
   { id: '25', fullName: '緋田美琴', givenName: '美琴', cnName: '绯田美琴', cnShort: '美琴', unitId: 'shhis', color: '#760e10' },
   { id: '26', fullName: '斑鳩ルカ', givenName: 'ルカ', cnName: '斑鸠路加', cnShort: '路加', unitId: 'cometik', color: '#24130d' },
   { id: '27', fullName: '鈴木羽那', givenName: '羽那', cnName: '铃木羽那', cnShort: '羽那', unitId: 'cometik', color: '#e0b5d3' },
-  { id: '28', fullName: '郁田はるき', givenName: 'はるき', cnName: '郁田春希', cnShort: '春希', unitId: 'cometik', color: '#ead7a4' },
+  { id: '28', fullName: '郁田はるき', givenName: 'はるき', cnName: '郁田阳希', cnShort: '阳希', unitId: 'cometik', color: '#ead7a4' },
   { id: '91', fullName: '七草はづき', givenName: 'はづき', cnName: '七草叶月', cnShort: '叶月', unitId: 'staff', color: '#94a3b8' },
 ];
 
@@ -653,8 +653,8 @@ export function serializeGashaCsv(records: readonly EnrichedGashaRecord[]): stri
         r.isCore ? '1' : '0',
         r.flags.isPaid ? '1' : '0',
         r.flags.isRerun ? '1' : '0',
-        r.idols.join(' / '),
-        r.cards.map((c) => `${c.rarity}${c.cardTitle}${c.idol}`).join(' / '),
+        r.idols.map(formatCnIdolName).join(' / '),
+        r.cards.map((c) => `${c.rarity}${c.cardTitle}${formatCnIdolName(c.idol)}`).join(' / '),
         r.item.title,
       ]
         .map(esc)
