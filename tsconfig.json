@@ -15,10 +15,13 @@
   },
   "include": [
     "src/**/*.ts",
+    "notices-site/src/**/*.ts",
     "pipeline/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
     "vite.config.ts",
+    "vite.admin.config.ts",
+    "vite.notices.config.ts",
     "vite.recon.config.ts"
   ]
 }

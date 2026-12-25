@@ -113,7 +113,7 @@ interface CardEventItem {
   eventName?: string;
 }
 
-interface AssetMapLike {
+export interface AssetMapLike {
   getUrls?: () => unknown[];
   getQueryString?: (urlOrPath: string) => string;
 }
@@ -175,7 +175,7 @@ export function writeAssetGatewayConfig(cfg: Partial<AssetGatewayConfig>): Asset
   return { url: nextUrl, token: nextToken };
 }
 
-function gmRequest(details: {
+export function gmRequest(details: {
   method: 'GET' | 'POST' | 'PUT' | 'HEAD';
   url: string;
   headers?: Record<string, string>;
@@ -359,7 +359,7 @@ function findAssetUrlTransformer(requireFn: WebpackRequire | null): ((plainUrl: 
   return null;
 }
 
-function buildOfficialAssetUrl(
+export function buildOfficialAssetUrl(
   assetMap: AssetMapLike | null,
   requireFn: WebpackRequire | null,
   relativePath: string,
@@ -426,7 +426,7 @@ async function checkGatewayR2Asset(
   }
 }
 
-async function existsInGatewayR2(
+export async function existsInGatewayR2(
   gatewayUrl: string,
   relPath: string,
   signal?: AbortSignal,
@@ -434,7 +434,7 @@ async function existsInGatewayR2(
   return (await checkGatewayR2Asset(gatewayUrl, relPath, signal)) !== 'miss';
 }
 
-async function uploadBinaryToGateway(
+export async function uploadBinaryToGateway(
   cfg: AssetGatewayConfig,
   relPath: string,
   buffer: ArrayBuffer,
@@ -1035,7 +1035,7 @@ async function fetchCardMetaFromStatusMax(
   }
 }
 
-async function fetchWithRetryAfter(
+export async function fetchWithRetryAfter(
   win: Window,
   url: string,
   timeoutMs: number,
@@ -1537,7 +1537,7 @@ async function fetchWithTimeout(
   }
 }
 
-async function callWithTimeout<T>(promise: Promise<T>, timeoutMs = 8_000): Promise<T | null> {
+export async function callWithTimeout<T>(promise: Promise<T>, timeoutMs = 8_000): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     return await Promise.race([

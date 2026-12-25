@@ -2,7 +2,7 @@ import { getPageWindow, installRequireCapture, type WebpackRequire } from '../bo
 import { DataRepository, MemoryCache, parseKeyValueCsv } from '../data';
 import { installApiQueueInterceptor, registerApiResponseObserver } from '../hooks/api-queue';
 import { isShinyColorsGameRequire, locateAllModules } from '../locator';
-import { APP_NAME, APP_VERSION } from '../meta';
+import { ADMIN_VERSION, APP_NAME } from '../meta';
 import { DirectCollectPanel } from '../ui/direct-collect-panel';
 import { showToast } from '../ui/toast';
 import {
@@ -17,9 +17,20 @@ import {
   syncWhisperVoicesToGateway,
   writeAssetGatewayConfig,
   type ApiClientLike,
+  type CollectLogLevel,
   type RawScenarioLoader,
   type ScenarioModuleLike,
 } from './asset-collector';
+import {
+  syncOfficialAnnouncesToGateway,
+  type NoticeSyncMode,
+  type NoticeSyncSummary,
+} from './notice-collector';
+import {
+  mountGameNoticeSyncListener,
+  mountNoticeSiteSyncBridge,
+  type NoticeSyncProgressState,
+} from './notice-sync-bridge';
 import {
   MypageCommentStore,
   compactMypageCommentText,
@@ -59,7 +70,15 @@ function readBridge(): SczhRuntimeBridge | null {
 }
 
 async function bootstrapAdmin(): Promise<void> {
-  console.info(`[${APP_NAME}-admin] v${APP_VERSION}-admin loaded`);
+  // Host branching BEFORE any game hook/storage runs: on the Notice Archive site,
+  // mount ONLY the lightweight cross-tab sync bridge (zero API/webpack hooks).
+  if (location.hostname !== 'shinycolors.enza.fun') {
+    console.info(`[${APP_NAME}-admin] v${ADMIN_VERSION} notice-site sync bridge loaded`);
+    mountNoticeSiteSyncBridge(ADMIN_VERSION);
+    return;
+  }
+
+  console.info(`[${APP_NAME}-admin] v${ADMIN_VERSION} loaded`);
 
   const directCollectPanel = new DirectCollectPanel();
   const mypageStore = new MypageCommentStore();
@@ -516,6 +535,149 @@ async function bootstrapAdmin(): Promise<void> {
     showToast('已清空主页气泡本地缓存', { variant: 'info' });
   };
 
+  const runNoticeSync = async (
+    mode: NoticeSyncMode = 'incremental',
+    remoteOpts?: {
+      requestId: string;
+      publishState: (state: NoticeSyncProgressState) => void;
+    },
+  ): Promise<void> => {
+    const remoteLogs: Array<{ time: string; level: CollectLogLevel; text: string }> = [];
+    const nowTime = () => {
+      const d = new Date();
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
+    let lastPct = 0;
+    let lastLabel = '准备采集游戏内公告...';
+    let lastSummary: NoticeSyncSummary | undefined;
+    let lastPushAt = 0;
+
+    const pushRemote = (
+      status: NoticeSyncProgressState['status'],
+      force = false,
+      error?: string,
+    ) => {
+      if (!remoteOpts) return;
+      const now = Date.now();
+      if (!force && now - lastPushAt < 300) return;
+      lastPushAt = now;
+      remoteOpts.publishState({
+        requestId: remoteOpts.requestId,
+        status,
+        mode,
+        pct: lastPct,
+        label: lastLabel,
+        summary: lastSummary,
+        logs: remoteLogs.slice(-80),
+        error,
+        ts: now,
+      });
+    };
+
+    const emitLog = (level: CollectLogLevel, text: string) => {
+      directCollectPanel.appendLog(level, text);
+      if (remoteOpts) {
+        remoteLogs.push({ time: nowTime(), level, text });
+        if (remoteLogs.length > 120) remoteLogs.shift();
+        pushRemote('running', false);
+      }
+    };
+
+    if (directCollectBusy) {
+      directCollectPanel.show(panelCallbacks);
+      if (remoteOpts) {
+        pushRemote('error', true, '游戏页当前正在执行其他采集任务，请稍后再试');
+      }
+      return;
+    }
+
+    const cfg = readAssetGatewayConfig();
+    if (!cfg.token) {
+      const errMsg = '请先在游戏页维护者菜单点击「配置自有资源网关」填入 ADMIN_TOKEN';
+      showToast(errMsg, { variant: 'warn' });
+      pushRemote('error', true, errMsg);
+      return;
+    }
+
+    const apiClient = ensureApiClient();
+    const assetMap = ensureAssetMap();
+    if (!apiClient || !capturedRequireFn) {
+      const errMsg = '游戏 API_CLIENT 尚未就绪，请先进入游戏主页后再同步公告';
+      showToast(errMsg, { variant: 'warn' });
+      pushRemote('error', true, errMsg);
+      return;
+    }
+
+    directCollectBusy = true;
+    directCollectAbort = new AbortController();
+    const signal = directCollectAbort.signal;
+
+    directCollectPanel.show(panelCallbacks);
+    directCollectPanel.reset(
+      mode === 'full' ? '准备全量采集游戏内历史公告...' : '准备增量采集游戏内最新公告...',
+    );
+    pushRemote('running', true);
+
+    try {
+      const res = await syncOfficialAnnouncesToGateway({
+        apiClient,
+        assetMap,
+        requireFn: capturedRequireFn,
+        cfg,
+        mode,
+        signal,
+        onLog: emitLog,
+        onProgress: (label, pct) => {
+          lastLabel = label;
+          lastPct = pct;
+          directCollectPanel.setProgress(pct, label);
+          pushRemote('running', false);
+        },
+        onSummaryChange: (s) => {
+          lastSummary = s;
+          directCollectPanel.setStats({
+            uploadedImages: s.uploadedBanners + s.uploadedInlineImages,
+            uploadedStories: s.archivedNotices + s.updatedNotices,
+            uploadedWhispers: 0,
+            uploadedVoiceJson: 0,
+            upsertedCatalog: s.upsertedCatalog,
+            skipped: s.skippedNotices,
+            failed: s.failedNotices,
+          });
+          pushRemote('running', false);
+        },
+      });
+      lastSummary = res;
+
+      if (signal.aborted) {
+        lastLabel = '已停止公告同步';
+        directCollectPanel.setRunningState(false, '已停止');
+        emitLog('warn', '公告采集已手动停止（已完成批次已写入 R2）。');
+        pushRemote('aborted', true);
+      } else {
+        lastPct = 100;
+        lastLabel = '公告同步完成！';
+        directCollectPanel.setProgress(100, lastLabel);
+        directCollectPanel.setRunningState(false, '已完成');
+        const msg = `公告同步完成：新增 +${res.archivedNotices}｜更新 ${res.updatedNotices}｜配图 +${res.uploadedBanners + res.uploadedInlineImages}｜跳过 ${res.skippedNotices}｜失败 ${res.failedNotices}`;
+        emitLog('ok', msg);
+        showToast(msg, { variant: 'info' });
+        pushRemote('done', true);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastLabel = `公告同步失败：${msg}`;
+      directCollectPanel.setRunningState(false, signal.aborted ? '已停止' : '出错');
+      emitLog('err', lastLabel);
+      showToast(lastLabel, { variant: 'warn' });
+      pushRemote(signal.aborted ? 'aborted' : 'error', true, msg);
+    } finally {
+      directCollectBusy = false;
+      directCollectAbort = null;
+    }
+  };
+
   const panelCallbacks = {
     onAbort: () => directCollectAbort?.abort(),
     onCollectAllWhispers: () => {
@@ -523,6 +685,12 @@ async function bootstrapAdmin(): Promise<void> {
     },
     onCollectAlbumVoices: () => {
       void runAlbumVoiceSweep();
+    },
+    onCollectNotices: () => {
+      const full = window.confirm(
+        '是否执行「全量历史公告」采集？\n\n点「确定」= 翻完官服全部历史页（首次建库推荐）；\n点「取消」= 仅增量采集最新未入库或有更新的公告。',
+      );
+      void runNoticeSync(full ? 'full' : 'incremental');
     },
     onExportUntranslatedMypage: () => {
       void exportUntranslatedMypageCsv();
@@ -534,6 +702,26 @@ async function bootstrapAdmin(): Promise<void> {
       void clearMypageCache();
     },
   };
+
+  // Listen for cross-tab sync commands from the Notice Archive website
+  mountGameNoticeSyncListener({
+    adminVersion: ADMIN_VERSION,
+    getStatus: () => {
+      const cfg = readAssetGatewayConfig();
+      return {
+        ready: Boolean(ensureApiClient() && capturedRequireFn),
+        busy: directCollectBusy,
+        hasToken: Boolean(cfg.token),
+        gatewayUrl: cfg.url,
+      };
+    },
+    onStart: (requestId, mode, publishState) => {
+      void runNoticeSync(mode, { requestId, publishState });
+    },
+    onAbort: () => {
+      directCollectAbort?.abort();
+    },
+  });
 
   const runOneClickDirectCollect = async (): Promise<void> => {
     if (directCollectBusy) {
@@ -750,11 +938,17 @@ async function bootstrapAdmin(): Promise<void> {
   };
 
   if (typeof GM_registerMenuCommand === 'function') {
-    GM_registerMenuCommand(`打开维护者采集面板 (v${APP_VERSION}-admin)`, () => {
+    GM_registerMenuCommand(`打开维护者采集面板 (v${ADMIN_VERSION})`, () => {
       directCollectPanel.show(panelCallbacks);
     });
     GM_registerMenuCommand('一键直采（卡图 + 剧情 + 语音JSON + 耳语 + 目录）', () => {
       void runOneClickDirectCollect();
+    });
+    GM_registerMenuCommand('采集游戏公告（增量同步到 R2）', () => {
+      void runNoticeSync('incremental');
+    });
+    GM_registerMenuCommand('采集游戏公告（全量历史同步到 R2）', () => {
+      void runNoticeSync('full');
     });
     GM_registerMenuCommand('全量采耳语', () => {
       void runFullWhisperSweep();

@@ -14,6 +14,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:admin": "vite build --config vite.admin.config.ts",
+    "build:notices": "vite build --config vite.notices.config.ts",
     "build:recon": "vite build --config vite.recon.config.ts",
     "dev:recon": "pnpm run build:recon && tsx scripts/dev-server.ts",
     "pipeline:sync": "tsx pipeline/sync-upstream.ts",

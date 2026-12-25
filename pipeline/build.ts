@@ -144,6 +144,7 @@ function renderInstallPage(manifest: ManifestData, report: BuildDistReport): str
   <p>《偶像大师 闪耀色彩》网页版中文汉化脚本与自动更新翻译数据源，支持 <strong>PC 桌面端（Firefox / Chrome / Edge）</strong> 与 <strong>手机端（Firefox Android / Kiwi / X 浏览器）</strong>。</p>
   <div class="actions">
     <a class="btn" href="./ShinyColors-zh.user.js">安装 / 更新油猴脚本</a>
+    <a class="btn-sec" href="./notices/">游戏内公告时序归档</a>
     <a class="btn-sec" href="${jsdelivrUrl}">备用镜像（jsDelivr）</a>
     <a class="btn-sec" href="${repoUrl}">GitHub 仓库</a>
   </div>

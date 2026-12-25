@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - 'src/**'
+      - 'notices-site/**'
       - 'pipeline/**'
       - 'data/local/**'
       - 'data/ai/**'
@@ -18,6 +19,7 @@ on:
       - 'package.json'
       - 'vite.config.ts'
       - 'vite.admin.config.ts'
+      - 'vite.notices.config.ts'
       - '.github/workflows/sync-and-deploy.yml'
 
 permissions:
@@ -55,10 +57,11 @@ jobs:
       - name: Lint local & AI translations (plus advisory upstream check)
         run: pnpm run pipeline:lint -- --include-upstream
 
-      - name: Build userscripts
+      - name: Build userscripts & notice archive site
         run: |
           pnpm run build
           pnpm run build:admin
+          pnpm run build:notices
 
       - name: Build merged translation dist
         run: pnpm run pipeline:build
@@ -67,6 +70,7 @@ jobs:
         run: |
           test -f dist/ShinyColors-zh.user.js
           test -f dist/ShinyColors-zh-admin.user.js
+          test -f dist/notices/index.html
           test -f dist/manifest.json
           test -f dist/story-index.json
           cat dist/build-report.json | head -n 40

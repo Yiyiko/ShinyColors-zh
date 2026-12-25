@@ -17,6 +17,7 @@ export interface DirectCollectPanelCallbacks {
   onAbort?: () => void;
   onCollectAllWhispers?: () => void;
   onCollectAlbumVoices?: () => void;
+  onCollectNotices?: () => void;
   onExportUntranslatedMypage?: () => void;
   onExportMypageJson?: () => void;
   onClearMypageCache?: () => void;
@@ -45,6 +46,7 @@ export class DirectCollectPanel {
   private onAbortCb: (() => void) | null = null;
   private onCollectAllWhispersCb: (() => void) | null = null;
   private onCollectAlbumVoicesCb: (() => void) | null = null;
+  private onCollectNoticesCb: (() => void) | null = null;
   private onExportUntranslatedMypageCb: (() => void) | null = null;
   private onExportMypageJsonCb: (() => void) | null = null;
   private onClearMypageCacheCb: (() => void) | null = null;
@@ -59,6 +61,9 @@ export class DirectCollectPanel {
     }
     if (callbacks?.onCollectAlbumVoices) {
       this.onCollectAlbumVoicesCb = callbacks.onCollectAlbumVoices;
+    }
+    if (callbacks?.onCollectNotices) {
+      this.onCollectNoticesCb = callbacks.onCollectNotices;
     }
     if (callbacks?.onExportUntranslatedMypage) {
       this.onExportUntranslatedMypageCb = callbacks.onExportUntranslatedMypage;
@@ -86,8 +91,8 @@ export class DirectCollectPanel {
     const title = `已被动捕获 ${this.mypageCount} 条主页气泡（${this.mypageChars} 名角色）`;
     if (stats) stats.textContent = title;
     if (csvBtn) {
-      csvBtn.textContent = `导出未翻气泡(${this.mypageCount})`;
-      csvBtn.title = `${title}；点此比对当前汉化库并导出仅未翻 CSV`;
+      csvBtn.textContent = '比对未翻气泡 CSV';
+      csvBtn.title = `${title}；点此比对当前汉化库并仅导出未翻条目的 CSV`;
     }
     if (jsonBtn) {
       jsonBtn.title = `${title}；点此导出完整 mypage_comments JSON（含动作字段）`;
@@ -147,6 +152,7 @@ export class DirectCollectPanel {
     const stopBtn = this.shadow.getElementById('dc-stop') as HTMLButtonElement | null;
     const whisperAllBtn = this.shadow.getElementById('dc-whisper-all') as HTMLButtonElement | null;
     const albumAllBtn = this.shadow.getElementById('dc-album-all') as HTMLButtonElement | null;
+    const noticesBtn = this.shadow.getElementById('dc-notices') as HTMLButtonElement | null;
     const badge = this.shadow.getElementById('dc-state');
     if (stopBtn) {
       stopBtn.disabled = !isRunning;
@@ -154,6 +160,7 @@ export class DirectCollectPanel {
     }
     if (whisperAllBtn) whisperAllBtn.disabled = isRunning;
     if (albumAllBtn) albumAllBtn.disabled = isRunning;
+    if (noticesBtn) noticesBtn.disabled = isRunning;
     if (badge) {
       badge.textContent = finalStatus ?? (isRunning ? '采集中' : '已完成');
       badge.style.background = isRunning
@@ -280,6 +287,10 @@ export class DirectCollectPanel {
           border-color: rgba(56, 189, 248, 0.5); background: rgba(14, 165, 233, 0.2); color: #bae6fd;
         }
         .btn-album:hover:not(:disabled) { background: rgba(14, 165, 233, 0.34); }
+        .btn-notice {
+          border-color: rgba(251, 191, 36, 0.55); background: rgba(217, 119, 6, 0.22); color: #fde68a;
+        }
+        .btn-notice:hover:not(:disabled) { background: rgba(217, 119, 6, 0.36); }
         .btn-mypage {
           border-color: rgba(52, 211, 153, 0.5); background: rgba(16, 185, 129, 0.18); color: #a7f3d0;
         }
@@ -345,9 +356,10 @@ export class DirectCollectPanel {
 
         <div id="dc-mypage-stats" aria-live="polite">已被动捕获 0 条主页气泡（0 名角色）</div>
         <div class="btns">
-          <button type="button" class="btn btn-mypage" id="dc-mypage-csv">导出未翻气泡(0)</button>
+          <button type="button" class="btn btn-mypage" id="dc-mypage-csv">比对未翻气泡 CSV</button>
           <button type="button" class="btn btn-mypage" id="dc-mypage-json">气泡JSON</button>
           <button type="button" class="btn" id="dc-mypage-clear">清空气泡缓存</button>
+          <button type="button" class="btn btn-notice" id="dc-notices">采游戏公告</button>
           <button type="button" class="btn btn-album" id="dc-album-all">采专辑语音</button>
           <button type="button" class="btn btn-whisper" id="dc-whisper-all">全量采耳语</button>
           <button type="button" class="btn" id="dc-copy">复制日志</button>
@@ -390,6 +402,10 @@ export class DirectCollectPanel {
     shadow.getElementById('dc-album-all')?.addEventListener('click', () => {
       if (this.running) return;
       this.onCollectAlbumVoicesCb?.();
+    });
+    shadow.getElementById('dc-notices')?.addEventListener('click', () => {
+      if (this.running) return;
+      this.onCollectNoticesCb?.();
     });
     shadow.getElementById('dc-mypage-csv')?.addEventListener('click', () => {
       this.onExportUntranslatedMypageCb?.();
