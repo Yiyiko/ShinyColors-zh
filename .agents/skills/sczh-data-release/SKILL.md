@@ -26,7 +26,7 @@ description: >-
   - `译者,<translator or AI(model)>,,`
 - Canonical terms & tone:
   - Units keep official names (`illumination STARS`, `L'Antica`, `放课后Climax Girls`, `ALSTROEMERIA`, `Straylight`, `noctchill`, `SHHis`, `CoMETIK`).
-  - Characters: `樱木真乃`, `风野灯织`, `八宫巡`, `斑鸠路加`, `郁田春希`, `铃木羽那`, `七草叶月`, etc.
+  - Characters: `樱木真乃`, `风野灯织`, `八宫巡`, `斑鸠路加`, `郁田阳希`, `铃木羽那`, `七草叶月`, etc.
   - Honorifics: omit ちゃん/さん (no 酱/桑); Rinze calls Producer `制作人阁下`; use `“”`, `……`, `——`, full-width `，！？`.
 
 ## Windows PowerShell 5.1 Verification & Release Commands
