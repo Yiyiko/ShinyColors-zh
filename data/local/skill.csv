@@ -36,7 +36,7 @@ text,trans,type
 美琴,美琴,givenName
 ルカ,路加,givenName
 羽那,羽那,givenName
-はるき,春希,givenName
+はるき,阳希,givenName
 はづき,叶月,givenName
 [条件:履歴に$givenName、$givenName、$givenName、$givenNameいずれかがある場合],[条件:履历中包含$1、$2、$3或$4时],
 [条件:履歴に$givenName、$givenName、$givenNameいずれかがある場合],[条件:履历中包含$1、$2或$3时],
