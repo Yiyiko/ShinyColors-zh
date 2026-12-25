@@ -13,28 +13,35 @@ import {
 export interface UnitInfo {
   id: string;
   name: string;
+  cnName: string;
   shortName: string;
   color: string;
 }
 
 export interface IdolInfo {
   id: string;
+  /** Japanese full name (for matching official announcement text) */
   fullName: string;
+  /** Japanese given name (for matching official announcement text) */
   givenName: string;
+  /** Simplified Chinese full name (for UI display) */
+  cnName: string;
+  /** Simplified Chinese short name (for compact calendar/matrix badges) */
+  cnShort: string;
   unitId: string;
   color: string;
 }
 
 export const UNITS: readonly UnitInfo[] = [
-  { id: 'illumination', name: 'イルミネーションスターズ', shortName: 'イルミネ', color: '#eab308' },
-  { id: 'lantica', name: 'アンティーカ', shortName: 'アンティーカ', color: '#7c3aed' },
-  { id: 'hokura', name: '放課後クライマックスガールズ', shortName: '放クラ', color: '#f97316' },
-  { id: 'alstroemeria', name: 'アルストロメリア', shortName: 'アルスト', color: '#ec4899' },
-  { id: 'straylight', name: 'ストレイライト', shortName: 'ストレイ', color: '#ef4444' },
-  { id: 'noctchill', name: 'ノクチル', shortName: 'ノクチル', color: '#0ea5e9' },
-  { id: 'shhis', name: 'シーズ', shortName: 'シーズ', color: '#10b981' },
-  { id: 'cometik', name: 'コメティック', shortName: 'コメティック', color: '#6366f1' },
-  { id: 'staff', name: '283プロ 事務', shortName: '事務', color: '#64748b' },
+  { id: 'illumination', name: 'イルミネーションスターズ', cnName: '闪耀之星 (illumination STARS)', shortName: '闪耀之星', color: '#eab308' },
+  { id: 'lantica', name: 'アンティーカ', cnName: '安提卡 (L\'Antica)', shortName: '安提卡', color: '#7c3aed' },
+  { id: 'hokura', name: '放課後クライマックスガールズ', cnName: '放学后高潮女孩 (放クラ)', shortName: '放クラ', color: '#f97316' },
+  { id: 'alstroemeria', name: 'アルストロメリア', cnName: '阿尔斯特罗梅利亚 (ALSTROEMERIA)', shortName: '甜花组', color: '#ec4899' },
+  { id: 'straylight', name: 'ストレイライト', cnName: '迷途之光 (Straylight)', shortName: '迷途之光', color: '#ef4444' },
+  { id: 'noctchill', name: 'ノクチル', cnName: '夜曲 (noctchill)', shortName: '夜曲', color: '#0ea5e9' },
+  { id: 'shhis', name: 'シーズ', cnName: 'SHHis', shortName: 'SHHis', color: '#10b981' },
+  { id: 'cometik', name: 'コメティック', cnName: 'CoMETIK', shortName: 'CoMETIK', color: '#6366f1' },
+  { id: 'staff', name: '283プロ 事務', cnName: '283事务所 事务员', shortName: '事务员', color: '#64748b' },
 ];
 
 export const UNIT_MAP: Record<string, UnitInfo> = Object.fromEntries(
@@ -42,35 +49,35 @@ export const UNIT_MAP: Record<string, UnitInfo> = Object.fromEntries(
 );
 
 export const IDOLS: readonly IdolInfo[] = [
-  { id: '01', fullName: '櫻木真乃', givenName: '真乃', unitId: 'illumination', color: '#ffbad6' },
-  { id: '02', fullName: '風野灯織', givenName: '灯織', unitId: 'illumination', color: '#144384' },
-  { id: '03', fullName: '八宮めぐる', givenName: 'めぐる', unitId: 'illumination', color: '#ffe012' },
-  { id: '04', fullName: '月岡恋鐘', givenName: '恋鐘', unitId: 'lantica', color: '#f84cad' },
-  { id: '05', fullName: '田中摩美々', givenName: '摩美々', unitId: 'lantica', color: '#a846fb' },
-  { id: '06', fullName: '白瀬咲耶', givenName: '咲耶', unitId: 'lantica', color: '#006047' },
-  { id: '07', fullName: '三峰結華', givenName: '結華', unitId: 'lantica', color: '#3b91c4' },
-  { id: '08', fullName: '幽谷霧子', givenName: '霧子', unitId: 'lantica', color: '#d9f2ff' },
-  { id: '09', fullName: '小宮果穂', givenName: '果穂', unitId: 'hokura', color: '#e5461c' },
-  { id: '10', fullName: '園田智代子', givenName: '智代子', unitId: 'hokura', color: '#f93b90' },
-  { id: '11', fullName: '西城樹里', givenName: '樹里', unitId: 'hokura', color: '#ffc602' },
-  { id: '12', fullName: '杜野凛世', givenName: '凛世', unitId: 'hokura', color: '#89c3eb' },
-  { id: '13', fullName: '有栖川夏葉', givenName: '夏葉', unitId: 'hokura', color: '#90e667' },
-  { id: '14', fullName: '大崎甘奈', givenName: '甘奈', unitId: 'alstroemeria', color: '#f54275' },
-  { id: '15', fullName: '大崎甜花', givenName: '甜花', unitId: 'alstroemeria', color: '#e75bec' },
-  { id: '16', fullName: '桑山千雪', givenName: '千雪', unitId: 'alstroemeria', color: '#fbfafa' },
-  { id: '17', fullName: '芹沢あさひ', givenName: 'あさひ', unitId: 'straylight', color: '#f30100' },
-  { id: '18', fullName: '黛冬優子', givenName: '冬優子', unitId: 'straylight', color: '#5ce626' },
-  { id: '19', fullName: '和泉愛依', givenName: '愛依', unitId: 'straylight', color: '#ff00ff' },
-  { id: '20', fullName: '浅倉透', givenName: '透', unitId: 'noctchill', color: '#50d0d0' },
-  { id: '21', fullName: '樋口円香', givenName: '円香', unitId: 'noctchill', color: '#be1e3e' },
-  { id: '22', fullName: '福丸小糸', givenName: '小糸', unitId: 'noctchill', color: '#7967c3' },
-  { id: '23', fullName: '市川雛菜', givenName: '雛菜', unitId: 'noctchill', color: '#ffc639' },
-  { id: '24', fullName: '七草にちか', givenName: 'にちか', unitId: 'shhis', color: '#a5cfb6' },
-  { id: '25', fullName: '緋田美琴', givenName: '美琴', unitId: 'shhis', color: '#760e10' },
-  { id: '26', fullName: '斑鳩ルカ', givenName: 'ルカ', unitId: 'cometik', color: '#24130d' },
-  { id: '27', fullName: '鈴木羽那', givenName: '羽那', unitId: 'cometik', color: '#e0b5d3' },
-  { id: '28', fullName: '郁田はるき', givenName: 'はるき', unitId: 'cometik', color: '#ead7a4' },
-  { id: '91', fullName: '七草はづき', givenName: 'はづき', unitId: 'staff', color: '#94a3b8' },
+  { id: '01', fullName: '櫻木真乃', givenName: '真乃', cnName: '樱木真乃', cnShort: '真乃', unitId: 'illumination', color: '#ffbad6' },
+  { id: '02', fullName: '風野灯織', givenName: '灯織', cnName: '风野灯织', cnShort: '灯织', unitId: 'illumination', color: '#144384' },
+  { id: '03', fullName: '八宮めぐる', givenName: 'めぐる', cnName: '八宫巡', cnShort: '巡', unitId: 'illumination', color: '#ffe012' },
+  { id: '04', fullName: '月岡恋鐘', givenName: '恋鐘', cnName: '月冈恋钟', cnShort: '恋钟', unitId: 'lantica', color: '#f84cad' },
+  { id: '05', fullName: '田中摩美々', givenName: '摩美々', cnName: '田中摩美美', cnShort: '摩美美', unitId: 'lantica', color: '#a846fb' },
+  { id: '06', fullName: '白瀬咲耶', givenName: '咲耶', cnName: '白濑咲耶', cnShort: '咲耶', unitId: 'lantica', color: '#006047' },
+  { id: '07', fullName: '三峰結華', givenName: '結華', cnName: '三峰结华', cnShort: '结华', unitId: 'lantica', color: '#3b91c4' },
+  { id: '08', fullName: '幽谷霧子', givenName: '霧子', cnName: '幽谷雾子', cnShort: '雾子', unitId: 'lantica', color: '#d9f2ff' },
+  { id: '09', fullName: '小宮果穂', givenName: '果穂', cnName: '小宫果穗', cnShort: '果穗', unitId: 'hokura', color: '#e5461c' },
+  { id: '10', fullName: '園田智代子', givenName: '智代子', cnName: '园田智代子', cnShort: '智代子', unitId: 'hokura', color: '#f93b90' },
+  { id: '11', fullName: '西城樹里', givenName: '樹里', cnName: '西城树里', cnShort: '树里', unitId: 'hokura', color: '#ffc602' },
+  { id: '12', fullName: '杜野凛世', givenName: '凛世', cnName: '杜野凛世', cnShort: '凛世', unitId: 'hokura', color: '#89c3eb' },
+  { id: '13', fullName: '有栖川夏葉', givenName: '夏葉', cnName: '有栖川夏叶', cnShort: '夏叶', unitId: 'hokura', color: '#90e667' },
+  { id: '14', fullName: '大崎甘奈', givenName: '甘奈', cnName: '大崎甘奈', cnShort: '甘奈', unitId: 'alstroemeria', color: '#f54275' },
+  { id: '15', fullName: '大崎甜花', givenName: '甜花', cnName: '大崎甜花', cnShort: '甜花', unitId: 'alstroemeria', color: '#e75bec' },
+  { id: '16', fullName: '桑山千雪', givenName: '千雪', cnName: '桑山千雪', cnShort: '千雪', unitId: 'alstroemeria', color: '#fbfafa' },
+  { id: '17', fullName: '芹沢あさひ', givenName: 'あさひ', cnName: '芹泽朝日', cnShort: '朝日', unitId: 'straylight', color: '#f30100' },
+  { id: '18', fullName: '黛冬優子', givenName: '冬優子', cnName: '黛冬优子', cnShort: '冬优子', unitId: 'straylight', color: '#5ce626' },
+  { id: '19', fullName: '和泉愛依', givenName: '愛依', cnName: '和泉爱依', cnShort: '爱依', unitId: 'straylight', color: '#ff00ff' },
+  { id: '20', fullName: '浅倉透', givenName: '透', cnName: '浅仓透', cnShort: '透', unitId: 'noctchill', color: '#50d0d0' },
+  { id: '21', fullName: '樋口円香', givenName: '円香', cnName: '樋口圆香', cnShort: '圆香', unitId: 'noctchill', color: '#be1e3e' },
+  { id: '22', fullName: '福丸小糸', givenName: '小糸', cnName: '福丸小糸', cnShort: '小糸', unitId: 'noctchill', color: '#7967c3' },
+  { id: '23', fullName: '市川雛菜', givenName: '雛菜', cnName: '市川雏菜', cnShort: '雏菜', unitId: 'noctchill', color: '#ffc639' },
+  { id: '24', fullName: '七草にちか', givenName: 'にちか', cnName: '七草日花', cnShort: '日花', unitId: 'shhis', color: '#a5cfb6' },
+  { id: '25', fullName: '緋田美琴', givenName: '美琴', cnName: '绯田美琴', cnShort: '美琴', unitId: 'shhis', color: '#760e10' },
+  { id: '26', fullName: '斑鳩ルカ', givenName: 'ルカ', cnName: '斑鸠路加', cnShort: '路加', unitId: 'cometik', color: '#24130d' },
+  { id: '27', fullName: '鈴木羽那', givenName: '羽那', cnName: '铃木羽那', cnShort: '羽那', unitId: 'cometik', color: '#e0b5d3' },
+  { id: '28', fullName: '郁田はるき', givenName: 'はるき', cnName: '郁田春希', cnShort: '春希', unitId: 'cometik', color: '#ead7a4' },
+  { id: '91', fullName: '七草はづき', givenName: 'はづき', cnName: '七草叶月', cnShort: '叶月', unitId: 'staff', color: '#94a3b8' },
 ];
 
 export const IDOL_MAP: Record<string, IdolInfo> = Object.fromEntries(
@@ -224,7 +231,25 @@ export function extractPeriodFromBody(
   openAtSec: number,
 ): { endDateStr: string | null; durationDays: number | null } {
   if (!body) return { endDateStr: null, durationDays: null };
-  const m = PERIOD_RE.exec(body);
+
+  // Prefer explicit standalone `開催期間` (skipping ミッションの開催期間 / 受け取り期間 / 1-day intro dates)
+  let m: RegExpExecArray | null = null;
+  const headerRe = /(?:^|[\s。！])開催期間\s*[:：]?\s*/g;
+  let hm: RegExpExecArray | null;
+  while ((hm = headerRe.exec(body)) !== null) {
+    const startIdx = hm.index + hm[0].length;
+    const prefix = body.slice(Math.max(0, hm.index - 8), hm.index + 2);
+    if (/ミッション|受け取り|受取|交換/.test(prefix)) continue;
+    const slice = body.slice(startIdx, startIdx + 90);
+    const localMatch = PERIOD_RE.exec(slice);
+    if (localMatch) {
+      m = localMatch;
+      break;
+    }
+  }
+  if (!m) {
+    m = PERIOD_RE.exec(body);
+  }
   if (!m) return { endDateStr: null, durationDays: null };
 
   const sy = Number(m[1]);
@@ -625,5 +650,9 @@ export function serializeGashaCsv(records: readonly EnrichedGashaRecord[]): stri
 }
 
 export function formatShortIdolName(fullName: string): string {
-  return IDOL_MAP[fullName]?.givenName ?? fullName;
+  return IDOL_MAP[fullName]?.cnShort ?? IDOL_MAP[fullName]?.givenName ?? fullName;
+}
+
+export function formatCnIdolName(fullName: string): string {
+  return IDOL_MAP[fullName]?.cnName ?? fullName;
 }

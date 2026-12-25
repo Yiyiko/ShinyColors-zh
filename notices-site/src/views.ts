@@ -8,6 +8,7 @@ import {
   computeMaintenanceHeatmap,
   computeSeriesStats,
   filterGashaByScope,
+  formatCnIdolName,
   formatShortIdolName,
   jstParts,
   serializeGashaCsv,
@@ -43,35 +44,51 @@ function esc(raw: string): string {
 
 function statusBadgeHtml(status: SeriesStatsRow['status'], daysSinceLast: number): string {
   if (status === 'active') {
-    return `<span class="status-pill st-active">● 開催ペース継続 (${daysSinceLast}日前)</span>`;
+    return `<span class="status-pill st-active">● 周期稳定 (${daysSinceLast}天前)</span>`;
   }
   if (status === 'slow') {
-    return `<span class="status-pill st-slow">▲ 間隔やや長め (${daysSinceLast}日前)</span>`;
+    return `<span class="status-pill st-slow">▲ 间隔偏长 (${daysSinceLast}天前)</span>`;
   }
   if (status === 'dormant') {
-    return `<span class="status-pill st-dormant">○ 長期未開催 (${daysSinceLast}日前)</span>`;
+    return `<span class="status-pill st-dormant">○ 长期未开 (${daysSinceLast}天前)</span>`;
   }
-  return `<span class="status-pill st-single">・ 単発 / 不定期 (${daysSinceLast}日前)</span>`;
+  return `<span class="status-pill st-single">・ 单期/不定期 (${daysSinceLast}天前)</span>`;
 }
 
 function formatModFlags(rec: EnrichedGashaRecord): string {
   const tags: string[] = [];
-  if (rec.flags.isRerun) tags.push('<span class="flag-mini fl-rerun">復刻</span>');
-  if (rec.flags.isPaid) tags.push('<span class="flag-mini fl-paid">有償</span>');
-  if (rec.flags.isCollab) tags.push('<span class="flag-mini fl-collab">コラボ</span>');
-  if (rec.flags.isStepUp && !rec.flags.isPaid) tags.push('<span class="flag-mini">STEP</span>');
+  if (rec.flags.isRerun) tags.push('<span class="flag-mini fl-rerun">复刻</span>');
+  if (rec.flags.isPaid) tags.push('<span class="flag-mini fl-paid">付费</span>');
+  if (rec.flags.isCollab) tags.push('<span class="flag-mini fl-collab">联动</span>');
+  if (rec.flags.isStepUp && !rec.flags.isPaid) tags.push('<span class="flag-mini">阶梯</span>');
   return tags.join('');
 }
 
-function shortCardDisplayTitle(rec: EnrichedGashaRecord): string {
-  if (rec.themeTag) return rec.themeTag;
-  const t = rec.item.title
-    .replace(/^(?:有償限定|復刻|期間限定)\s*/g, '')
+/**
+ * Compact subtitle for calendar cards: keeps original Japanese card names/themes
+ * while removing redundant boilerplate words already shown by the series badge or idol name.
+ */
+function calendarChipSubtitle(rec: EnrichedGashaRecord): string {
+  if (rec.series === 'birthday') {
+    return rec.cards.length
+      ? rec.cards.slice(0, 2).map((c) => c.cardTitle).join(' ')
+      : 'HAPPY BIRTHDAY';
+  }
+  if (rec.themeTag) {
+    if (rec.cards.length > 0 && (rec.series === 'special_theme' || rec.series === 'pinup')) {
+      return rec.cards.slice(0, 2).map((c) => c.cardTitle).join(' ') + ` · ${rec.themeTag}`;
+    }
+    return rec.themeTag;
+  }
+  if (rec.cards.length > 0) {
+    return rec.cards.slice(0, 2).map((c) => c.cardTitle).join(' ');
+  }
+  return rec.item.title
+    .replace(/^(?:有償限定|復刻|期間限定|限定入り)\s*/g, '')
     .replace(/^(?:トワイライツコレクション|パラレルコレクション|プレリュードコレクション|キャスティングコレクション|My\s*Songs?\s*Collection)\s*/i, '')
     .replace(/(?:特別アイドル)?スタンプガシャ(?:Plus)?\s*開催[！!]*$/g, '')
     .replace(/開催[！!]*$/g, '')
-    .trim();
-  return t || rec.item.title;
+    .trim() || rec.item.title;
 }
 
 function downloadBlob(filename: string, content: string, mime: string): void {
@@ -91,10 +108,10 @@ export interface CalendarViewCtx {
   allGashaRecords: readonly EnrichedGashaRecord[];
   scope: GashaScopeKey;
   layout: CalendarLayoutKey;
-  yearFilter: string; // 'all' | '2026' | ...
+  yearFilter: string;
   selectedSeries: ReadonlySet<GashaSeriesKey>;
-  idolFilter: string; // 'all' | fullName
-  unitFilter: string; // 'all' | unitId
+  idolFilter: string;
+  unitFilter: string;
   sortOrder: 'desc' | 'asc';
   onScopeChange: (scope: GashaScopeKey) => void;
   onLayoutChange: (layout: CalendarLayoutKey) => void;
@@ -129,10 +146,7 @@ export function renderCalendarView(container: HTMLElement, ctx: CalendarViewCtx)
     if (ctx.yearFilter !== 'all' && String(r.year) !== ctx.yearFilter) continue;
     seriesCounts.set(r.series, (seriesCounts.get(r.series) ?? 0) + 1);
   }
-  const availableSeries = SERIES_META_LIST.filter(
-    (m) => ctx.scope === 'all' ? (seriesCounts.get(m.key) ?? 0) > 0 : m.isCore || (seriesCounts.get(m.key) ?? 0) > 0,
-  ).filter((m) => (seriesCounts.get(m.key) ?? 0) > 0);
-
+  const availableSeries = SERIES_META_LIST.filter((m) => (seriesCounts.get(m.key) ?? 0) > 0);
   const filtered = applyCalendarFilters(ctx);
   const buckets = buildMonthlyBuckets(filtered, ctx.sortOrder);
 
@@ -143,12 +157,12 @@ export function renderCalendarView(container: HTMLElement, ctx: CalendarViewCtx)
       const isFocused = ctx.selectedSeries.has(m.key);
       return `
         <div class="series-pill-wrap ${isActive ? '' : 'dim'} ${isFocused ? 'focused' : ''}">
-          <button type="button" class="series-pill" data-cal-toggle="${m.key}" style="--sc:${m.color};background:${m.bg};border-color:${isFocused ? m.color : m.border};color:${m.textColor}" title="クリックで表示切替 / 単独表示は右の「→」">
+          <button type="button" class="series-pill" data-cal-toggle="${m.key}" style="--sc:${m.color};background:${m.bg};border-color:${isFocused ? m.color : m.border};color:${m.textColor}" title="${esc(`${m.label}（${m.jpName}）：点击筛选/取消筛选`)}">
             <span class="s-dot" style="background:${m.color}"></span>
             <span>${esc(m.shortLabel)}</span>
             <span class="s-cnt">${cnt}</span>
           </button>
-          <button type="button" class="series-drill-btn" data-cal-drill="${m.key}" title="「${esc(m.label)}」の単次元アーカイブを開く">→</button>
+          <button type="button" class="series-drill-btn" data-cal-drill="${m.key}" title="进入「${esc(m.label)}」单系列档案">→</button>
         </div>
       `;
     })
@@ -157,40 +171,40 @@ export function renderCalendarView(container: HTMLElement, ctx: CalendarViewCtx)
   const controlsHtml = `
     <div class="panel cal-controls">
       <div class="cal-toolbar">
-        <div class="seg-group" role="tablist" aria-label="カレンダー視点">
+        <div class="seg-group" role="tablist" aria-label="日历视角">
           <button type="button" class="seg-btn ${ctx.layout === 'month' ? 'active' : ''}" data-cal-layout="month">2D 月×上中下旬</button>
-          <button type="button" class="seg-btn ${ctx.layout === 'swimlane' ? 'active' : ''}" data-cal-layout="swimlane">2D 系列レーン (俯瞰)</button>
+          <button type="button" class="seg-btn ${ctx.layout === 'swimlane' ? 'active' : ''}" data-cal-layout="swimlane">2D 系列泳道俯瞰</button>
         </div>
-        <div class="seg-group" role="tablist" aria-label="表示対象">
-          <button type="button" class="seg-btn ${ctx.scope === 'core' ? 'active' : ''}" data-cal-scope="core">主軸・新登場のみ</button>
-          <button type="button" class="seg-btn ${ctx.scope === 'all' ? 'active' : ''}" data-cal-scope="all">全ガシャ (${ctx.allGashaRecords.length})</button>
+        <div class="seg-group" role="tablist" aria-label="筛选口径">
+          <button type="button" class="seg-btn ${ctx.scope === 'core' ? 'active' : ''}" data-cal-scope="core">仅主轴新卡池</button>
+          <button type="button" class="seg-btn ${ctx.scope === 'all' ? 'active' : ''}" data-cal-scope="all">全部卡池 (${ctx.allGashaRecords.length})</button>
         </div>
-        <select id="cal-year" class="ctrl-select" aria-label="年フィルタ">
-          <option value="all" ${ctx.yearFilter === 'all' ? 'selected' : ''}>全年</option>
-          ${years.map((y) => `<option value="${y}" ${ctx.yearFilter === y ? 'selected' : ''}>${y}年</option>`).join('')}
+        <select id="cal-year" class="ctrl-select" aria-label="按年份筛选">
+          <option value="all" ${ctx.yearFilter === 'all' ? 'selected' : ''}>全部年份</option>
+          ${years.map((y) => `<option value="${y}" ${ctx.yearFilter === y ? 'selected' : ''}>${y} 年</option>`).join('')}
         </select>
-        <select id="cal-unit" class="ctrl-select" aria-label="ユニットフィルタ">
-          <option value="all" ${ctx.unitFilter === 'all' ? 'selected' : ''}>全ユニット</option>
+        <select id="cal-unit" class="ctrl-select" aria-label="按组合筛选">
+          <option value="all" ${ctx.unitFilter === 'all' ? 'selected' : ''}>全部组合</option>
           ${UNITS.map((u) => `<option value="${u.id}" ${ctx.unitFilter === u.id ? 'selected' : ''}>${esc(u.shortName)}</option>`).join('')}
         </select>
-        <select id="cal-idol" class="ctrl-select" aria-label="アイドルフィルタ">
-          <option value="all" ${ctx.idolFilter === 'all' ? 'selected' : ''}>全アイドル (28+1)</option>
-          ${IDOLS.map((i) => `<option value="${esc(i.fullName)}" ${ctx.idolFilter === i.fullName ? 'selected' : ''}>${esc(i.fullName)}</option>`).join('')}
+        <select id="cal-idol" class="ctrl-select" aria-label="按偶像筛选">
+          <option value="all" ${ctx.idolFilter === 'all' ? 'selected' : ''}>全部偶像 (28+1)</option>
+          ${IDOLS.map((i) => `<option value="${esc(i.fullName)}" ${ctx.idolFilter === i.fullName ? 'selected' : ''}>${esc(i.cnName)}（${esc(i.fullName)}）</option>`).join('')}
         </select>
-        <button type="button" class="btn btn-sm" id="cal-sort">${ctx.sortOrder === 'desc' ? '↓ 新しい月順' : '↑ 古い月順'}</button>
-        ${ctx.selectedSeries.size > 0 ? '<button type="button" class="btn btn-sm" id="cal-reset-series">選択解除</button>' : ''}
+        <button type="button" class="btn btn-sm" id="cal-sort">${ctx.sortOrder === 'desc' ? '↓ 最新月份在前' : '↑ 最早月份在前'}</button>
+        ${ctx.selectedSeries.size > 0 ? '<button type="button" class="btn btn-sm" id="cal-reset-series">清除系列筛选</button>' : ''}
       </div>
       <div class="legend-grid">${legendHtml}</div>
       <div class="cal-summary-line">
-        表示中：<strong>${filtered.length}</strong> 件 / <strong>${buckets.length}</strong> か月（JST 官服基準：上旬 1–10日・中旬 11–20日・下旬 21–末日）
-        · 色タグをクリックで系列絞り込み、「→」で単系列アーカイブへ深掘り
+        当前显示：<strong>${filtered.length}</strong> 条 / <strong>${buckets.length}</strong> 个月（按官服东京时间 JST：上旬 1–10 日・中旬 11–20 日・下旬 21–月末）
+        ｜点击系列色签筛选，点右侧「→」进入单系列档案，点击卡片查看日文原文
       </div>
     </div>
   `;
 
   let bodyHtml = '';
   if (filtered.length === 0) {
-    bodyHtml = `<div class="empty-state"><h3>条件に一致するガシャがありません</h3><p>年・系列・アイドルの絞り込みを緩めてみてください。</p></div>`;
+    bodyHtml = `<div class="empty-state"><h3>没有符合条件的卡池</h3><p>请尝试放宽年份、系列或偶像筛选条件。</p></div>`;
   } else if (ctx.layout === 'month') {
     bodyHtml = renderMonthDecadeMatrix(buckets);
   } else {
@@ -199,7 +213,6 @@ export function renderCalendarView(container: HTMLElement, ctx: CalendarViewCtx)
 
   container.innerHTML = `${controlsHtml}${bodyHtml}`;
 
-  // Bind controls
   container.querySelectorAll<HTMLButtonElement>('[data-cal-layout]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.onLayoutChange(btn.dataset.calLayout as CalendarLayoutKey));
   });
@@ -239,12 +252,16 @@ function renderMonthDecadeMatrix(buckets: ReturnType<typeof buildMonthlyBuckets>
       .map((rec) => {
         const meta = getSeriesMeta(rec.series);
         const idolsText =
-          rec.idols.length > 0 ? rec.idols.slice(0, 3).map(formatShortIdolName).join('・') + (rec.idols.length > 3 ? ` +${rec.idols.length - 3}` : '') : '';
-        const durText = rec.durationDays ? `${rec.durationDays}日` : '';
+          rec.idols.length > 0
+            ? rec.idols.slice(0, 3).map(formatShortIdolName).join('・') +
+              (rec.idols.length > 3 ? ` +${rec.idols.length - 3}` : '')
+            : '';
+        const durText = rec.durationDays ? `${rec.durationDays}天` : '';
+        const subTitle = calendarChipSubtitle(rec);
         const tipLines = [
-          `[${meta.shortLabel}] ${rec.item.title}`,
-          `開催：${rec.openDateStr}${rec.endDateStr ? ` ～ ${rec.endDateStr} (${rec.durationDays}日間)` : ''} JST`,
-          rec.cards.length ? `対象：${rec.cards.map((c) => `${c.rarity}${c.cardTitle}${c.idol}`).join(' / ')}` : '',
+          `[${meta.label}] ${rec.item.title}`,
+          `期间：${rec.openDateStr}${rec.endDateStr ? ` ～ ${rec.endDateStr}（${rec.durationDays}天）` : ''} JST`,
+          rec.cards.length ? `对象：${rec.cards.map((c) => `${c.rarity}${c.cardTitle}${c.idol}`).join(' / ')}` : '',
         ].filter(Boolean);
 
         return `
@@ -257,7 +274,7 @@ function renderMonthDecadeMatrix(buckets: ReturnType<typeof buildMonthlyBuckets>
             </div>
             <div class="cal-chip-body">
               ${idolsText ? `<span class="cal-chip-idols">${esc(idolsText)}</span>` : ''}
-              <span class="cal-chip-title">${esc(shortCardDisplayTitle(rec))}</span>
+              <span class="cal-chip-title">${esc(subTitle)}</span>
             </div>
           </button>
         `;
@@ -271,7 +288,7 @@ function renderMonthDecadeMatrix(buckets: ReturnType<typeof buildMonthlyBuckets>
         <div class="cal-row">
           <div class="cal-month-cell">
             <div class="cm-ym">${b.year}<small>年</small> ${String(b.month).padStart(2, '0')}<small>月</small></div>
-            <div class="cm-total">計 ${b.total} 件</div>
+            <div class="cm-total">共 ${b.total} 期</div>
           </div>
           <div class="cal-decade-cell">${renderCellItems(b.early)}</div>
           <div class="cal-decade-cell">${renderCellItems(b.mid)}</div>
@@ -301,7 +318,6 @@ function renderSwimlaneMatrix(
   const seriesToShow = availableSeries.filter(
     (s) => selectedSeries.size === 0 || selectedSeries.has(s),
   );
-  // Build ordered timeline columns: YYYY-MM × (early, mid, late)
   const monthSet = Array.from(new Set(filtered.map((r) => r.yearMonth))).sort((a, b) =>
     sortOrder === 'desc' ? b.localeCompare(a) : a.localeCompare(b),
   );
@@ -325,7 +341,6 @@ function renderSwimlaneMatrix(
     }
   }
 
-  // Group records by series -> colKey
   const cellMap = new Map<string, EnrichedGashaRecord[]>();
   for (const r of filtered) {
     const k = `${r.series}|${r.yearMonth}:${r.decade}`;
@@ -335,13 +350,9 @@ function renderSwimlaneMatrix(
   }
 
   const headMonths = monthSet
-    .map(
-      (ym) => `<th colspan="3" class="sw-m-th">${esc(ym.replace('-', '/'))}</th>`,
-    )
+    .map((ym) => `<th colspan="3" class="sw-m-th">${esc(ym.replace('-', '/'))}</th>`)
     .join('');
-  const headDecs = cols
-    .map((c) => `<th class="sw-d-th">${c.decShort}</th>`)
-    .join('');
+  const headDecs = cols.map((c) => `<th class="sw-d-th">${c.decShort}</th>`).join('');
 
   const rows = seriesToShow
     .map((sk) => {
@@ -354,9 +365,9 @@ function renderSwimlaneMatrix(
           const first = items[0];
           const idolsHint = items
             .flatMap((x) => x.idols)
-            .slice(0, 2)
+            .slice(0, 1)
             .map(formatShortIdolName)
-            .join('/');
+            .join('');
           const tip = items
             .map(
               (x) =>
@@ -376,7 +387,7 @@ function renderSwimlaneMatrix(
       return `
         <tr>
           <th class="sw-series-th">
-            <button type="button" class="sw-series-btn" data-cal-drill="${sk}" title="「${esc(meta.label)}」の全履歴・統計を開く">
+            <button type="button" class="sw-series-btn" data-cal-drill="${sk}" title="查看「${esc(meta.label)}」全部历史与节奏统计">
               <span class="s-dot" style="background:${meta.color}"></span>
               <span class="sw-s-name">${esc(meta.shortLabel)}</span>
               <span class="sw-s-cnt">${count}</span>
@@ -390,12 +401,12 @@ function renderSwimlaneMatrix(
 
   return `
     <div class="panel sw-wrap">
-      <div class="sw-hint">横スクロールで全期間の系列排期リズムを俯瞰できます（セルクリックで原文／左列クリックで単系列アーカイブ）</div>
+      <div class="sw-hint">可横向滚动俯瞰所有系列的排期节奏与更替（点击色块看公告原文，点击左侧系列名进入单系列档案）</div>
       <div class="sw-scroll">
         <table class="sw-table">
           <thead>
             <tr>
-              <th rowspan="2" class="sw-corner-th">系列 ＼ 時期</th>
+              <th rowspan="2" class="sw-corner-th">系列 ＼ 时期</th>
               ${headMonths}
             </tr>
             <tr>${headDecs}</tr>
@@ -428,7 +439,7 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
       const m = getSeriesMeta(s.series);
       const active = s.series === ctx.activeSeries;
       return `
-        <button type="button" class="series-tab-chip ${active ? 'active' : ''}" data-series-pick="${s.series}" style="--sc:${m.color};${active ? `background:${m.color};color:#fff;border-color:${m.color}` : `background:${m.bg};color:${m.textColor};border-color:${m.border}`}">
+        <button type="button" class="series-tab-chip ${active ? 'active' : ''}" data-series-pick="${s.series}" style="--sc:${m.color};${active ? `background:${m.color};color:#fff;border-color:${m.color}` : `background:${m.bg};color:${m.textColor};border-color:${m.border}`}" title="${esc(m.jpName)}">
           ${esc(m.shortLabel)} <span>${s.rawCount}</span>
         </button>
       `;
@@ -443,11 +454,8 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
     return (stats.idolCounts.get(b.fullName)?.lastOpenAt ?? 0) - (stats.idolCounts.get(a.fullName)?.lastOpenAt ?? 0);
   });
 
-  // Compute gap per release for table
   const gapById = new Map<string, number>();
-  for (const gp of stats.gapPoints) {
-    gapById.set(gp.id, gp.gapDays);
-  }
+  for (const gp of stats.gapPoints) gapById.set(gp.id, gp.gapDays);
   const orderedReleases = ctx.sortOrder === 'desc' ? [...stats.recordsAsc].reverse() : stats.recordsAsc;
   const totalDecade = Math.max(1, stats.decadeCounts.early + stats.decadeCounts.mid + stats.decadeCounts.late);
 
@@ -471,7 +479,7 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
         : rec.idols
             .map((idol) => {
               const unitColor = UNIT_MAP[IDOL_MAP[idol]?.unitId ?? '']?.color ?? '#64748b';
-              return `<span class="card-tag-mini" style="border-left-color:${unitColor}">${esc(idol)}</span>`;
+              return `<span class="card-tag-mini" style="border-left-color:${unitColor}">${esc(formatCnIdolName(idol))}</span>`;
             })
             .join('');
 
@@ -481,8 +489,8 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
           <div class="sr-main">
             <div class="card-meta" style="margin-bottom:4px">
               <span class="date-str">${esc(rec.openDateStr)} <small>${decLbl}</small></span>
-              ${rec.durationDays ? `<span class="tab-mini">${rec.durationDays}日間</span>` : ''}
-              ${gap !== undefined ? `<span class="gap-pill">前回 +${gap}日</span>` : ''}
+              ${rec.durationDays ? `<span class="tab-mini">持续 ${rec.durationDays} 天</span>` : ''}
+              ${gap !== undefined ? `<span class="gap-pill">距上期 +${gap}天</span>` : ''}
               ${formatModFlags(rec)}
               <span class="id-tag">#${esc(rec.item.id)}</span>
             </div>
@@ -497,7 +505,7 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
 
   container.innerHTML = `
     <div class="panel">
-      <div class="panel-title">単次元シリーズ選択（1D アーカイブ）</div>
+      <div class="panel-title">选择单一系列（1D 历史档案）</div>
       <div class="series-picker-row">${pickerButtons}</div>
     </div>
 
@@ -509,38 +517,38 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
             <span class="type-badge" style="background:${currentMeta.bg};color:${currentMeta.textColor};border-color:${currentMeta.border}">${esc(currentMeta.subLabel)}</span>
             ${statusBadgeHtml(stats.status, stats.daysSinceLast)}
           </div>
-          <p style="margin:6px 0 0;font-size:13px;color:#64748b">${esc(currentMeta.description)}</p>
+          <p style="margin:6px 0 0;font-size:13px;color:#64748b">${esc(currentMeta.description)}　<small style="color:#94a3b8">官方日文名：${esc(currentMeta.jpName)}</small></p>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;">
-          <button type="button" class="btn btn-sm" id="sr-to-cal">カレンダーで表示</button>
-          <button type="button" class="btn btn-sm" id="sr-export-csv">CSV 出力</button>
-          <button type="button" class="btn btn-sm" id="sr-sort">${ctx.sortOrder === 'desc' ? '↓ 新しい順' : '↑ 初回から順'}</button>
+          <button type="button" class="btn btn-sm" id="sr-to-cal">在日历中查看</button>
+          <button type="button" class="btn btn-sm" id="sr-export-csv">导出 CSV</button>
+          <button type="button" class="btn btn-sm" id="sr-sort">${ctx.sortOrder === 'desc' ? '↓ 最新期在前' : '↑ 从首期正序'}</button>
         </div>
       </div>
 
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-k">累計開催数</div>
-          <div class="kpi-v">${stats.rawCount}<small>件</small></div>
-          <div class="kpi-sub">実質 ${stats.distinctReleases} ウェーブ</div>
+          <div class="kpi-k">累计期数</div>
+          <div class="kpi-v">${stats.rawCount}<small>期</small></div>
+          <div class="kpi-sub">去重后 ${stats.distinctReleases} 波次</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-k">平均間隔</div>
-          <div class="kpi-v">${stats.avgGapDays ?? '—'}<small>${stats.avgGapDays ? '日' : ''}</small></div>
-          <div class="kpi-sub">中央値 ${stats.medianGapDays ?? '—'} / 最短 ${stats.minGapDays ?? '—'} / 最長 ${stats.maxGapDays ?? '—'}日</div>
+          <div class="kpi-k">平均间隔</div>
+          <div class="kpi-v">${stats.avgGapDays ?? '—'}<small>${stats.avgGapDays ? '天' : ''}</small></div>
+          <div class="kpi-sub">中位 ${stats.medianGapDays ?? '—'} / 最短 ${stats.minGapDays ?? '—'} / 最长 ${stats.maxGapDays ?? '—'} 天</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-k">開催期間レンジ</div>
+          <div class="kpi-k">时间跨度</div>
           <div class="kpi-v kpi-v-sm">${esc(stats.firstDateStr)}</div>
-          <div class="kpi-sub">最新：${esc(stats.lastDateStr)}</div>
+          <div class="kpi-sub">最新一期：${esc(stats.lastDateStr)}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-k">アイドル網羅率</div>
+          <div class="kpi-k">偶像覆盖率</div>
           <div class="kpi-v">${stats.idolCoverage}<small>/28</small></div>
-          <div class="kpi-sub">未登場 ${missingIdols.length} 人</div>
+          <div class="kpi-sub">尚未登场 ${missingIdols.length} 人</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-k">旬別傾向 (上/中/下)</div>
+          <div class="kpi-k">旬度分布（上/中/下）</div>
           <div class="kpi-v kpi-v-sm">${stats.decadeCounts.early} / ${stats.decadeCounts.mid} / ${stats.decadeCounts.late}</div>
           <div class="dec-mini-bar">
             <span style="width:${((stats.decadeCounts.early / totalDecade) * 100).toFixed(1)}%;background:#0ea5e9" title="上旬 ${stats.decadeCounts.early}"></span>
@@ -552,7 +560,7 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
     </div>
 
     <div class="panel">
-      <div class="panel-title">開催間隔リズム（前回からの日数 / 棒クリックで原文）</div>
+      <div class="panel-title">发布间隔节奏图（距上一期天数 · 点击柱子直达原文）</div>
       ${renderGapBarChartSvg(
         stats.gapPoints.map((gp) => ({
           id: gp.id,
@@ -570,30 +578,30 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
         ? `
       <div class="two-col-cards">
         <div class="panel">
-          <div class="panel-title">登場アイドル回数（${appearedIdols.length} 人）</div>
+          <div class="panel-title">已登场偶像统计（${appearedIdols.length} 人）</div>
           <div class="idol-chip-wall">
             ${appearedIdols
               .map((idol) => {
                 const info = stats.idolCounts.get(idol.fullName)!;
                 const unitColor = UNIT_MAP[idol.unitId]?.color ?? '#64748b';
-                return `<span class="idol-stat-chip" style="border-left-color:${unitColor}">${esc(idol.fullName)} <strong>×${info.count}</strong></span>`;
+                return `<span class="idol-stat-chip" style="border-left-color:${unitColor}" title="${esc(idol.fullName)}">${esc(idol.cnName)} <strong>×${info.count}</strong></span>`;
               })
               .join('')}
           </div>
         </div>
         <div class="panel">
-          <div class="panel-title">未登場アイドル（${missingIdols.length} / 28 人）</div>
+          <div class="panel-title">尚未登场偶像（${missingIdols.length} / 28 人）</div>
           ${
             missingIdols.length > 0
               ? `<div class="idol-chip-wall">
                   ${missingIdols
                     .map((idol) => {
                       const unitColor = UNIT_MAP[idol.unitId]?.color ?? '#64748b';
-                      return `<span class="idol-stat-chip missing" style="border-left-color:${unitColor}">${esc(idol.fullName)}</span>`;
+                      return `<span class="idol-stat-chip missing" style="border-left-color:${unitColor}" title="${esc(idol.fullName)}">${esc(idol.cnName)}</span>`;
                     })
                     .join('')}
                 </div>`
-              : '<div class="chart-empty" style="color:#059669">全28アイドルが登場済みです！</div>'
+              : '<div class="chart-empty" style="color:#059669">全 28 位偶像均已登场！</div>'
           }
         </div>
       </div>
@@ -602,8 +610,8 @@ export function renderSeriesArchiveView(container: HTMLElement, ctx: SeriesViewC
     }
 
     <div class="panel">
-      <div class="panel-title">全開催履歴（${orderedReleases.length} 件）</div>
-      <div class="sr-list">${rowsHtml || '<div class="chart-empty">該当データがありません</div>'}</div>
+      <div class="panel-title">全部往期清单（共 ${orderedReleases.length} 期 · 标题与卡名保留日文原文）</div>
+      <div class="sr-list">${rowsHtml || '<div class="chart-empty">暂无记录</div>'}</div>
     </div>
   `;
 
@@ -648,8 +656,8 @@ const MATRIX_SERIES: readonly GashaSeriesKey[] = [
   'birthday',
 ];
 
-const DOW_LABELS = ['月', '火', '水', '木', '金', '土', '日'];
-const DOW_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Mon..Sun
+const DOW_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const DOW_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCtx): void {
   const scopedGasha = filterGashaByScope(ctx.allGashaRecords, ctx.scope);
@@ -665,7 +673,6 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
   const minDateStr = dates.length ? jstParts(Math.min(...dates)).dateStr : '—';
   const maxDateStr = dates.length ? jstParts(Math.max(...dates)).dateStr : '—';
 
-  // 1. Monthly stacked trend (2024-01 onwards)
   const monthlySeriesOrder: GashaSeriesKey[] = [
     'casting',
     'prelude',
@@ -705,7 +712,7 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       const otherVal = Array.from(inner.entries())
         .filter(([k]) => !monthlySeriesOrder.includes(k as GashaSeriesKey))
         .reduce((s, [, v]) => s + v, 0);
-      if (otherVal > 0) segs.push({ key: 'other', label: 'その他', value: otherVal, color: '#94a3b8' });
+      if (otherVal > 0) segs.push({ key: 'other', label: '其他', value: otherVal, color: '#94a3b8' });
       return {
         label: ym,
         shortLabel: ym.slice(2),
@@ -714,7 +721,6 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       };
     });
 
-  // 2. Annual total announcements by type (2018-2026)
   const yearMap = new Map<number, Map<string, number>>();
   for (const it of ctx.allItems) {
     const y = jstParts(it.openAt).year;
@@ -744,7 +750,6 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       };
     });
 
-  // 3. Decade preference heatmap (series × early/mid/late)
   const decadeRows = (ctx.scope === 'core' ? coreSeriesStats : allSeriesStats).map((s) => {
     const t = Math.max(1, s.decadeCounts.early + s.decadeCounts.mid + s.decadeCounts.late);
     const meta = getSeriesMeta(s.series);
@@ -757,7 +762,7 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
     return `
       <tr>
         <th class="hm-row-th">
-          <button type="button" class="link-btn" data-an-series="${s.series}">
+          <button type="button" class="link-btn" data-an-series="${s.series}" title="${esc(meta.jpName)}">
             <span class="s-dot" style="background:${meta.color}"></span>${esc(meta.shortLabel)}
           </button>
         </th>
@@ -769,7 +774,6 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
     `;
   });
 
-  // 4. Series cadence comparison table
   const cadenceRows = (ctx.scope === 'core' ? coreSeriesStats : allSeriesStats)
     .sort((a, b) => b.rawCount - a.rawCount)
     .map((s) => {
@@ -777,13 +781,13 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       return `
         <tr>
           <th>
-            <button type="button" class="link-btn" data-an-series="${s.series}">
+            <button type="button" class="link-btn" data-an-series="${s.series}" title="${esc(meta.jpName)}">
               <span class="s-dot" style="background:${meta.color}"></span>${esc(meta.shortLabel)}
             </button>
           </th>
           <td class="num"><strong>${s.rawCount}</strong></td>
-          <td class="num">${s.avgGapDays !== null ? `${s.avgGapDays}日` : '—'}</td>
-          <td class="num">${s.minGapDays !== null ? `${s.minGapDays}〜${s.maxGapDays}日` : '—'}</td>
+          <td class="num">${s.avgGapDays !== null ? `${s.avgGapDays}天` : '—'}</td>
+          <td class="num">${s.minGapDays !== null ? `${s.minGapDays}〜${s.maxGapDays}天` : '—'}</td>
           <td class="num">${esc(s.firstDateStr)}</td>
           <td class="num">${esc(s.lastDateStr)}</td>
           <td class="num">${s.idolCoverage}/28</td>
@@ -792,7 +796,6 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       `;
     });
 
-  // 5. Idol × Series coverage matrix (core non-paid releases)
   const coreOnly = filterGashaByScope(ctx.allGashaRecords, 'core');
   const idolStats = IDOLS.map((idol) => {
     const counts = new Map<GashaSeriesKey, number>();
@@ -816,7 +819,7 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
 
   const idolMatrixHeader = MATRIX_SERIES.map((sk) => {
     const m = getSeriesMeta(sk);
-    return `<th class="im-col-th" title="${esc(m.label)}"><span style="border-bottom:3px solid ${m.color};padding-bottom:2px">${esc(m.shortLabel)}</span></th>`;
+    return `<th class="im-col-th" title="${esc(`${m.label}（${m.jpName}）`)}"><span style="border-bottom:3px solid ${m.color};padding-bottom:2px">${esc(m.shortLabel)}</span></th>`;
   }).join('');
 
   const idolMatrixRows = idolStats
@@ -828,25 +831,24 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
         if (cnt === 0) return '<td class="im-td zero">·</td>';
         const m = getSeriesMeta(sk);
         const alpha = Math.min(0.95, 0.22 + cnt * 0.18).toFixed(2);
-        return `<td class="im-td hit" style="background:${m.color}33;color:${m.textColor};box-shadow:inset 0 0 0 1px ${m.color}${Math.round(Number(alpha) * 255).toString(16).padStart(2, '0')}" title="${esc(`${idol.fullName} × ${m.label}: ${cnt}回`)}"><strong>${cnt}</strong></td>`;
+        return `<td class="im-td hit" style="background:${m.color}33;color:${m.textColor};box-shadow:inset 0 0 0 1px ${m.color}${Math.round(Number(alpha) * 255).toString(16).padStart(2, '0')}" title="${esc(`${idol.cnName} × ${m.label}：${cnt} 次`)}"><strong>${cnt}</strong></td>`;
       }).join('');
 
       return `
         <tr>
           <th class="im-name-th">
-            <button type="button" class="link-btn" data-an-idol="${esc(idol.fullName)}" title="カレンダーで ${esc(idol.fullName)} の全履歴を表示">
-              <span class="u-bar" style="background:${unitColor}"></span>${esc(idol.fullName)}
+            <button type="button" class="link-btn" data-an-idol="${esc(idol.fullName)}" title="在日历中筛选 ${esc(idol.cnName)}（${esc(idol.fullName)}）">
+              <span class="u-bar" style="background:${unitColor}"></span>${esc(idol.cnName)}
             </button>
           </th>
           ${tds}
           <td class="im-td num"><strong>${total}</strong></td>
-          <td class="im-td num">${daysIdle !== null ? `${daysIdle}日` : '—'}</td>
+          <td class="im-td num">${daysIdle !== null ? `${daysIdle}天` : '—'}</td>
         </tr>
       `;
     })
     .join('');
 
-  // 6. Announce type breakdown bars + Maintenance Dow×Hour heatmap
   const typeCounts = new Map<string, number>();
   for (const it of ctx.allItems) {
     typeCounts.set(it.announceType, (typeCounts.get(it.announceType) ?? 0) + 1);
@@ -866,13 +868,13 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
   );
   const maintHtml =
     maint.total === 0
-      ? '<div class="chart-empty">メンテナンス公告データなし</div>'
+      ? '<div class="chart-empty">暂无维护公告数据</div>'
       : `
         <div class="svg-scroll">
           <table class="hm-table compact">
             <thead>
               <tr>
-                <th>曜＼時</th>
+                <th>星期＼时</th>
                 ${activeHours.map((h) => `<th>${String(h).padStart(2, '0')}</th>`).join('')}
               </tr>
             </thead>
@@ -884,7 +886,7 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
                     if (cnt === 0) return '<td class="mh-cell zero"></td>';
                     const ratio = cnt / Math.max(1, maint.maxCount);
                     const alpha = (0.14 + ratio * 0.82).toFixed(2);
-                    return `<td class="mh-cell" style="background:rgba(124,58,237,${alpha});color:${ratio > 0.5 ? '#fff' : '#2e1065'}" title="${DOW_LABELS[i]}曜 ${h}時台 JST：${cnt}回">${cnt}</td>`;
+                    return `<td class="mh-cell" style="background:rgba(124,58,237,${alpha});color:${ratio > 0.5 ? '#fff' : '#2e1065'}" title="${DOW_LABELS[i]} ${h}:00 JST：${cnt} 次">${cnt}</td>`;
                   })
                   .join('');
                 return `<tr><th>${DOW_LABELS[i]}</th>${cells}</tr>`;
@@ -894,7 +896,7 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
         </div>
         ${
           maint.topSlot
-            ? `<div class="sub-note">最多メンテナンス枠：<strong>${DOW_LABELS[DOW_ORDER.indexOf(maint.topSlot.dow)]}曜 ${String(maint.topSlot.hour).padStart(2, '0')}:00台 JST</strong>（${maint.topSlot.count} 回 / 全 ${maint.total} 回）</div>`
+            ? `<div class="sub-note">最高频维护时段：<strong>${DOW_LABELS[DOW_ORDER.indexOf(maint.topSlot.dow)]} ${String(maint.topSlot.hour).padStart(2, '0')}:00 JST</strong>（${maint.topSlot.count} 次 / 共 ${maint.total} 次）</div>`
             : ''
         }
       `;
@@ -902,49 +904,49 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
   container.innerHTML = `
     <div class="panel an-top-bar">
       <div>
-        <h2 style="margin:0;font-size:19px;color:#0f172a">統計・分析ダッシュボード</h2>
-        <div style="font-size:12.5px;color:#64748b;margin-top:2px">アーカイブ期間：${esc(minDateStr)} ～ ${esc(maxDateStr)} JST（全 ${ctx.allItems.length} 件のお知らせから自動集計）</div>
+        <h2 style="margin:0;font-size:19px;color:#0f172a">统计分析总览</h2>
+        <div style="font-size:12.5px;color:#64748b;margin-top:2px">归档跨度：${esc(minDateStr)} ～ ${esc(maxDateStr)} JST（基于全部 ${ctx.allItems.length} 条官方公告实时计算）</div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
         <div class="seg-group">
-          <button type="button" class="seg-btn ${ctx.scope === 'core' ? 'active' : ''}" data-an-scope="core">主軸・新登場</button>
-          <button type="button" class="seg-btn ${ctx.scope === 'all' ? 'active' : ''}" data-an-scope="all">全ガシャ (${ctx.allGashaRecords.length})</button>
+          <button type="button" class="seg-btn ${ctx.scope === 'core' ? 'active' : ''}" data-an-scope="core">仅主轴新卡池</button>
+          <button type="button" class="seg-btn ${ctx.scope === 'all' ? 'active' : ''}" data-an-scope="all">全部卡池 (${ctx.allGashaRecords.length})</button>
         </div>
-        <button type="button" class="btn btn-sm" id="an-export-csv">ガシャ CSV</button>
-        <button type="button" class="btn btn-sm" id="an-export-json">ガシャ JSON</button>
+        <button type="button" class="btn btn-sm" id="an-export-csv">导出 CSV</button>
+        <button type="button" class="btn btn-sm" id="an-export-json">导出 JSON</button>
       </div>
     </div>
 
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-k">アーカイブ総数</div>
-        <div class="kpi-v">${ctx.allItems.length}<small>件</small></div>
-        <div class="kpi-sub">直近30日：+${recent30} 件</div>
+        <div class="kpi-k">归档公告总数</div>
+        <div class="kpi-v">${ctx.allItems.length}<small>条</small></div>
+        <div class="kpi-sub">近 30 天新增 +${recent30} 条</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-k">ガシャ関連公告</div>
-        <div class="kpi-v">${ctx.allGashaRecords.length}<small>件</small></div>
-        <div class="kpi-sub">主軸新登場 ${coreCount} 件</div>
+        <div class="kpi-k">卡池相关公告</div>
+        <div class="kpi-v">${ctx.allGashaRecords.length}<small>条</small></div>
+        <div class="kpi-sub">主轴新登场 ${coreCount} 期</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-k">有償限定比率</div>
+        <div class="kpi-k">付费限定占比</div>
         <div class="kpi-v">${ctx.allGashaRecords.length ? Math.round((paidCount / ctx.allGashaRecords.length) * 100) : 0}<small>%</small></div>
-        <div class="kpi-sub">有償 ${paidCount} / 復刻 ${rerunCount} 件</div>
+        <div class="kpi-sub">付费池 ${paidCount} / 复刻 ${rerunCount} 条</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-k">収録ガシャ系列</div>
-        <div class="kpi-v">${coreSeriesStats.length}<small>主軸</small></div>
-        <div class="kpi-sub">派生含む全 ${allSeriesStats.length} 分類</div>
+        <div class="kpi-k">收录卡池系列</div>
+        <div class="kpi-v">${coreSeriesStats.length}<small>主轴</small></div>
+        <div class="kpi-sub">含派生共 ${allSeriesStats.length} 类</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-k">メンテナンス記録</div>
-        <div class="kpi-v">${maint.total}<small>回</small></div>
-        <div class="kpi-sub">2018年からの公式履歴</div>
+        <div class="kpi-k">维护记录总数</div>
+        <div class="kpi-v">${maint.total}<small>次</small></div>
+        <div class="kpi-sub">自 2018 年起官方全量</div>
       </div>
     </div>
 
     <div class="panel">
-      <div class="panel-title">月別ガシャ系列トレンド（2024–現在｜${ctx.scope === 'core' ? '主軸・新登場' : '全ガシャ関連'}）</div>
+      <div class="panel-title">月度卡池系列构成趋势（2024–至今｜${ctx.scope === 'core' ? '仅主轴新卡池' : '全部卡池'}）</div>
       ${renderStackedColumnChartSvg(monthlyData, { height: 260, showEvery: monthlyData.length > 26 ? 2 : 1 })}
       <div class="mini-legend">
         ${monthlySeriesOrder
@@ -958,11 +960,11 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
 
     <div class="two-col-cards">
       <div class="panel">
-        <div class="panel-title">上旬 / 中旬 / 下旬 排期ヒートマップ（JST）</div>
+        <div class="panel-title">上旬 / 中旬 / 下旬 排期偏好热力表（JST）</div>
         <div class="svg-scroll">
           <table class="hm-table">
             <thead>
-              <tr><th>系列</th><th>上旬 (1–10)</th><th>中旬 (11–20)</th><th>下旬 (21–末)</th><th>計</th></tr>
+              <tr><th>系列</th><th>上旬 (1–10)</th><th>中旬 (11–20)</th><th>下旬 (21–末)</th><th>合计</th></tr>
             </thead>
             <tbody>${decadeRows.join('')}</tbody>
           </table>
@@ -970,25 +972,25 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       </div>
 
       <div class="panel">
-        <div class="panel-title">年別全お知らせ件数（2018–現在）</div>
+        <div class="panel-title">年度公告总数演变（2018–至今）</div>
         ${renderStackedColumnChartSvg(annualData, { height: 245, showEvery: 1 })}
       </div>
     </div>
 
     <div class="panel">
-      <div class="panel-title">全系列ペース・空窗比較表（系列名クリックで 1D 深掘り）</div>
+      <div class="panel-title">全系列排期节奏与空窗对比（点击系列名进入 1D 档案）</div>
       <div class="svg-scroll">
         <table class="data-table">
           <thead>
             <tr>
               <th>系列</th>
-              <th class="num">件数</th>
-              <th class="num">平均間隔</th>
-              <th class="num">最短〜最長</th>
-              <th class="num">初回</th>
-              <th class="num">最新</th>
-              <th class="num">網羅</th>
-              <th>ステータス</th>
+              <th class="num">期数</th>
+              <th class="num">平均间隔</th>
+              <th class="num">最短〜最长</th>
+              <th class="num">首期日期</th>
+              <th class="num">最新日期</th>
+              <th class="num">覆盖率</th>
+              <th>当前状态</th>
             </tr>
           </thead>
           <tbody>${cadenceRows.join('')}</tbody>
@@ -998,21 +1000,21 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
 
     <div class="panel">
       <div class="panel-head-flex">
-        <div class="panel-title" style="margin:0">アイドル × 主軸系列 登場マトリクス（名前クリックでカレンダー絞り込み）</div>
+        <div class="panel-title" style="margin:0">偶像 × 主轴系列登场矩阵（点击偶像名跳回日历筛选）</div>
         <div class="seg-group">
-          <button type="button" class="seg-btn ${ctx.matrixSort === 'unit' ? 'active' : ''}" data-im-sort="unit">ユニット順</button>
-          <button type="button" class="seg-btn ${ctx.matrixSort === 'total' ? 'active' : ''}" data-im-sort="total">回数順</button>
-          <button type="button" class="seg-btn ${ctx.matrixSort === 'oldest' ? 'active' : ''}" data-im-sort="oldest">久しい順</button>
+          <button type="button" class="seg-btn ${ctx.matrixSort === 'unit' ? 'active' : ''}" data-im-sort="unit">按组合排序</button>
+          <button type="button" class="seg-btn ${ctx.matrixSort === 'total' ? 'active' : ''}" data-im-sort="total">按总次数</button>
+          <button type="button" class="seg-btn ${ctx.matrixSort === 'oldest' ? 'active' : ''}" data-im-sort="oldest">按最久未出</button>
         </div>
       </div>
       <div class="svg-scroll" style="margin-top:10px">
         <table class="im-table">
           <thead>
             <tr>
-              <th class="im-name-th">アイドル</th>
+              <th class="im-name-th">偶像</th>
               ${idolMatrixHeader}
-              <th class="im-col-th">計</th>
-              <th class="im-col-th">最終経過</th>
+              <th class="im-col-th">合计</th>
+              <th class="im-col-th">距上次</th>
             </tr>
           </thead>
           <tbody>${idolMatrixRows}</tbody>
@@ -1022,11 +1024,11 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
 
     <div class="two-col-cards">
       <div class="panel">
-        <div class="panel-title">全お知らせカテゴリ構成（${ctx.allItems.length} 件）</div>
+        <div class="panel-title">全部公告分类占比（共 ${ctx.allItems.length} 条）</div>
         ${renderHorizontalBars(typeBars)}
       </div>
       <div class="panel">
-        <div class="panel-title">メンテナンス曜日 × 時刻ヒートマップ（JST）</div>
+        <div class="panel-title">维护公告星期 × 时段热力图（JST）</div>
         ${maintHtml}
       </div>
     </div>
@@ -1058,6 +1060,7 @@ export function renderAnalyticsView(container: HTMLElement, ctx: AnalyticsViewCt
       id: r.item.id,
       title: r.item.title,
       series: r.series,
+      seriesLabel: getSeriesMeta(r.series).label,
       openDateJST: r.openDateStr,
       yearMonth: r.yearMonth,
       decade: r.decade,

@@ -26,7 +26,7 @@ export function renderStackedColumnChartSvg(
   opts: { height?: number; showEvery?: number; emptyText?: string } = {},
 ): string {
   if (data.length === 0) {
-    return `<div class="chart-empty">${esc(opts.emptyText || 'データがありません')}</div>`;
+    return `<div class="chart-empty">${esc(opts.emptyText || '暂无数据')}</div>`;
   }
   const height = opts.height ?? 240;
   const padL = 38;
@@ -60,7 +60,7 @@ export function renderStackedColumnChartSvg(
     const cx = padL + (idx + 0.5) * (innerW / data.length);
     const x = cx - barW / 2;
     let curY = padT + innerH;
-    const tipParts = [`${d.label}：計 ${d.total} 件`];
+    const tipParts = [`${d.label}：共 ${d.total} 条`];
     const rects: string[] = [];
 
     for (const seg of d.segments) {
@@ -109,7 +109,7 @@ export function renderGapBarChartSvg(
   color: string,
 ): string {
   if (points.length === 0) {
-    return '<div class="chart-empty">比較できる複数回の開催データがありません</div>';
+    return '<div class="chart-empty">暂无多期数据可供对比间隔</div>';
   }
   const height = 210;
   const padL = 42;
@@ -129,7 +129,7 @@ export function renderGapBarChartSvg(
     const y = padT + innerH - (val / ceilMax) * innerH;
     gridLines.push(
       `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="${i === 0 ? '' : '3 3'}" />`,
-      `<text x="${padL - 7}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#64748b">${val}日</text>`,
+      `<text x="${padL - 7}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#64748b">${val}天</text>`,
     );
   }
 
@@ -143,7 +143,7 @@ export function renderGapBarChartSvg(
     const showLbl = points.length <= 16 || idx % 2 === 0 || idx === points.length - 1;
     return `
       <g class="svg-bar-group" data-open-notice="${esc(p.id)}" style="cursor:pointer">
-        <title>${esc(`${p.dateStr}｜前回から +${p.gapDays}日\n${p.label}`)}</title>
+        <title>${esc(`${p.dateStr}｜距上期 +${p.gapDays}天\n${p.label}`)}</title>
         <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${Math.max(2, h).toFixed(1)}" fill="${esc(color)}" fill-opacity="0.88" rx="3" />
         <text x="${cx.toFixed(1)}" y="${Math.max(12, y - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#334155">${Math.round(p.gapDays)}</text>
         ${showLbl ? `<text x="${cx.toFixed(1)}" y="${height - 14}" text-anchor="middle" font-size="9.5" fill="#64748b" transform="${points.length > 12 ? `rotate(-30 ${cx.toFixed(1)} ${height - 14})` : ''}">${esc(shortDate)}</text>` : ''}
@@ -157,7 +157,7 @@ export function renderGapBarChartSvg(
     avgLine = `
       <line x1="${padL}" y1="${ay.toFixed(1)}" x2="${width - padR}" y2="${ay.toFixed(1)}" stroke="#ef4444" stroke-width="1.6" stroke-dasharray="5 4" />
       <rect x="${width - padR + 4}" y="${(ay - 9).toFixed(1)}" width="44" height="18" rx="4" fill="#fef2f2" stroke="#fca5a5" />
-      <text x="${width - padR + 26}" y="${(ay + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#b91c1c">均${avgDays}</text>
+      <text x="${width - padR + 26}" y="${(ay + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#b91c1c">均${avgDays}天</text>
     `;
   }
 
@@ -181,7 +181,7 @@ export interface HorizontalBarDatum {
 }
 
 export function renderHorizontalBars(items: readonly HorizontalBarDatum[]): string {
-  if (items.length === 0) return '<div class="chart-empty">データがありません</div>';
+  if (items.length === 0) return '<div class="chart-empty">暂无数据</div>';
   const maxVal = Math.max(1, ...items.map((x) => x.value));
   const total = items.reduce((s, x) => s + x.value, 0) || 1;
   return `

@@ -121,7 +121,13 @@ describe('notices-site gasha series analytics engine', () => {
     expect(maint.topSlot).toEqual({ dow: 3, hour: 12, count: 1 }); // Wednesday 12:00 JST
 
     const csv = serializeGashaCsv(records);
-    expect(csv).toContain('prelude,プレコレ');
+    expect(csv).toContain('prelude,前奏');
     expect(csv).toContain('櫻木真乃');
+
+    // Birthday intro contains a 1-day range before the real 2-day 開催期間 header
+    const bdBody = '2026年12月25日 ～ 2026年12月25日 ログインボーナス 開催期間 2026年12月25日 0:00 ～ 2026年12月26日 23:59まで（予定）';
+    const bdPeriod = extractPeriodFromBody(bdBody, Date.parse('2026-12-25T00:00:00+09:00') / 1000);
+    expect(bdPeriod.endDateStr).toBe('2026/12/26');
+    expect(bdPeriod.durationDays).toBe(2);
   });
 });

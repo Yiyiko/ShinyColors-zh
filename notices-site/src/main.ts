@@ -184,7 +184,7 @@ function escapeHtml(raw: string): string {
 }
 
 function formatJstDateTime(sec: number): string {
-  if (!sec || !Number.isFinite(sec)) return '日付不明';
+  if (!sec || !Number.isFinite(sec)) return '日期未知';
   const d = new Date((sec + 9 * 3600) * 1000);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -195,7 +195,7 @@ function formatJstDateTime(sec: number): string {
 }
 
 function formatJstYearMonth(sec: number): { key: string; label: string } {
-  if (!sec || !Number.isFinite(sec)) return { key: 'unknown', label: '日付不明' };
+  if (!sec || !Number.isFinite(sec)) return { key: 'unknown', label: '日期未知' };
   const d = new Date((sec + 9 * 3600) * 1000);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -576,6 +576,17 @@ function isGameTabConnected(): boolean {
   return Date.now() - state.gameTabPong.ts < 120_000;
 }
 
+function syncTopbarHeightVar(): void {
+  const tb = document.getElementById('topbar');
+  if (!tb) return;
+  const h = Math.ceil(tb.getBoundingClientRect().height);
+  if (h > 0) {
+    document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+  }
+}
+
+let topbarResizeObserver: ResizeObserver | null = null;
+
 function renderTopbar(): void {
   const el = document.getElementById('topbar');
   if (!el) return;
@@ -591,10 +602,10 @@ function renderTopbar(): void {
   const syncing = state.syncState?.status === 'running';
 
   const viewNav: ReadonlyArray<{ key: ViewKey; label: string; badge?: string }> = [
-    { key: 'timeline', label: 'お知らせ一覧', badge: state.items.length ? String(state.items.length) : undefined },
-    { key: 'calendar', label: '系列カレンダー', badge: '2D' },
-    { key: 'series', label: '系列アーカイブ', badge: '1D' },
-    { key: 'analytics', label: '統計・分析' },
+    { key: 'timeline', label: '公告列表', badge: state.items.length ? String(state.items.length) : undefined },
+    { key: 'calendar', label: '系列日历', badge: '2D' },
+    { key: 'series', label: '系列档案', badge: '1D' },
+    { key: 'analytics', label: '统计分析' },
   ];
 
   el.innerHTML = `
@@ -602,8 +613,8 @@ function renderTopbar(): void {
       <div class="brand">
         <img class="brand-icon" src="https://shinycolors.enza.fun/icon_192x192.png" alt="SC" />
         <div>
-          <h1 class="brand-title">シャニマス お知らせアーカイブ</h1>
-          <p class="brand-sub">公式お知らせ原文 · ガシャ系列カレンダー（上中下旬）· 統計分析 · 283 Studio R2</p>
+          <h1 class="brand-title">闪耀色彩 公告归档与卡池日历</h1>
+          <p class="brand-sub">保留官方日文原文 · 上中下旬 2D 系列日历 · 统计分析 · 283 Studio R2</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -621,7 +632,7 @@ function renderTopbar(): void {
         <a class="btn btn-sm" href="../" title="返回 ShinyColors-zh 汉化脚本安装页">汉化主页</a>
       </div>
     </div>
-    <nav class="view-nav-bar" aria-label="表示切替">
+    <nav class="view-nav-bar" aria-label="视图切换">
       <div class="view-nav-inner">
         ${viewNav
           .map(
@@ -635,14 +646,20 @@ function renderTopbar(): void {
           .join('')}
         ${
           state.searchIndexLoading
-            ? '<span class="nav-index-hint">全文インデックス読込中…</span>'
+            ? '<span class="nav-index-hint">正在加载全文索引与解析卡池…</span>'
             : state.searchIndexLoaded
-              ? `<span class="nav-index-hint ok">全文・カード解析済 (${state.gashaRecords.length} ガシャ)</span>`
+              ? `<span class="nav-index-hint ok">全文与卡池已解析（${state.gashaRecords.length} 条卡池公告）</span>`
               : ''
         }
       </div>
     </nav>
   `;
+
+  syncTopbarHeightVar();
+  if (!topbarResizeObserver && typeof ResizeObserver === 'function') {
+    topbarResizeObserver = new ResizeObserver(() => syncTopbarHeightVar());
+    topbarResizeObserver.observe(el);
+  }
 
   el.querySelector('#btn-refresh-r2')?.addEventListener('click', () => {
     void refreshFromR2();
@@ -704,11 +721,11 @@ function renderSidebar(): void {
 
   el.innerHTML = `
     <div class="panel">
-      <h2 class="panel-title">カテゴリ分類</h2>
+      <h2 class="panel-title">官方大类</h2>
       <div class="tab-list">${tabHtml}</div>
     </div>
     <div class="panel month-panel">
-      <h2 class="panel-title">時系列ジャンプ</h2>
+      <h2 class="panel-title">按月快速跳转</h2>
       <div class="month-list">
         ${monthHtml || '<div style="font-size:12px;color:#94a3b8;padding:4px 6px;">暂无归档月份</div>'}
       </div>
@@ -860,7 +877,7 @@ function renderControls(): void {
   const filtered = getFilteredItems();
 
   const chipsHtml = [
-    `<button type="button" class="type-chip ${state.activeType === 'all' ? 'active' : ''}" data-type="all">全タグ (${inTab.length})</button>`,
+    `<button type="button" class="type-chip ${state.activeType === 'all' ? 'active' : ''}" data-type="all">全部分类 (${inTab.length})</button>`,
     ...sortedTypes.map(([type, cnt]) => {
       const m = getTypeMeta(type);
       const isActive = state.activeType === type;
@@ -875,25 +892,25 @@ function renderControls(): void {
           type="search"
           id="search-input"
           class="search-input"
-          placeholder="キーワード検索（タイトル・本文全文・日付 2026/12・ID・ガシャ名など）"
+          placeholder="搜索日文标题、正文全文、日期（如 2026/12）、公告 ID 或卡池名…"
           value="${escapeHtml(state.query)}"
         />
-        <button type="button" id="search-clear" class="search-clear ${state.query ? 'visible' : ''}" aria-label="クリア">×</button>
+        <button type="button" id="search-clear" class="search-clear ${state.query ? 'visible' : ''}" aria-label="清除搜索">×</button>
       </div>
       <button type="button" class="btn" id="btn-sort">
-        ${state.sortOrder === 'desc' ? '↓ 新しい順' : '↑ 古い順'}
+        ${state.sortOrder === 'desc' ? '↓ 最新在前' : '↑ 最早在前'}
       </button>
     </div>
     <div class="chip-row">${chipsHtml}</div>
     <div class="meta-bar">
-      <span>表示中：<strong>${filtered.length}</strong> / 全 ${state.items.length} 件${
+      <span>当前显示：<strong>${filtered.length}</strong> / 共 ${state.items.length} 条${
         state.searchIndexLoaded
-          ? '（全文検索インデックス読込済）'
+          ? '（已加载全文检索索引）'
           : state.searchIndexLoading
-            ? '（全文インデックス読込中…）'
+            ? '（正在加载全文检索索引…）'
             : ''
       }</span>
-      <span>最終アーカイブ更新：${escapeHtml(formatIsoLocal(state.catalogUpdatedAt))}</span>
+      <span>最近归档更新：${escapeHtml(formatIsoLocal(state.catalogUpdatedAt))}</span>
     </div>
   `;
 
@@ -942,16 +959,16 @@ function renderMain(): void {
   if (!root) return;
 
   if (state.loadingCatalog && state.items.length === 0) {
-    root.innerHTML = `<div class="empty-state"><h3>R2 からお知らせカタログを読み込み中…</h3><p>${escapeHtml(state.gatewayUrl)}</p></div>`;
+    root.innerHTML = `<div class="empty-state"><h3>正在从 R2 加载公告目录…</h3><p>${escapeHtml(state.gatewayUrl)}</p></div>`;
     return;
   }
 
   if (state.catalogError && state.items.length === 0) {
     root.innerHTML = `
       <div class="empty-state">
-        <h3>カタログの読み込みに失敗しました</h3>
+        <h3>公告目录加载失败</h3>
         <p>${escapeHtml(state.catalogError)}</p>
-        <button type="button" class="btn btn-primary" id="retry-cat">再読み込み</button>
+        <button type="button" class="btn btn-primary" id="retry-cat">重试</button>
       </div>
     `;
     root.querySelector('#retry-cat')?.addEventListener('click', () => void fetchCatalog(true));
@@ -963,16 +980,16 @@ function renderMain(): void {
     const isEmptyRepo = state.items.length === 0;
     root.innerHTML = `
       <div class="empty-state">
-        <h3>${isEmptyRepo ? 'R2 にまだお知らせがアーカイブされていません' : '条件に一致するお知らせが見つかりませんでした'}</h3>
+        <h3>${isEmptyRepo ? 'R2 中还没有已归档的公告' : '没有找到匹配的公告'}</h3>
         <p>${
           isEmptyRepo
-            ? '右上角の「同步官服公告」から初回全量シンクを実行すると、公式お知らせが時系列でここに並びます。'
-            : '検索キーワードやカテゴリ・タグの絞り込みを変更してみてください。'
+            ? '点击右上角「同步官服公告」执行首次全量拉取后，所有官方公告将按时间轴排列在这里。'
+            : '请尝试修改搜索关键词或调整分类筛选条件。'
         }</p>
         ${
           isEmptyRepo
-            ? '<button type="button" class="btn btn-primary" id="empty-open-sync">官服から初回同期する</button>'
-            : '<button type="button" class="btn" id="empty-reset">絞り込みをリセット</button>'
+            ? '<button type="button" class="btn btn-primary" id="empty-open-sync">从官服首次同步</button>'
+            : '<button type="button" class="btn" id="empty-reset">重置筛选</button>'
         }
       </div>
     `;
@@ -1020,7 +1037,7 @@ function renderMain(): void {
             .filter((t) => t !== 'update')
             .map((t) => {
               const label =
-                t === 'topics' ? 'トピックス' : t === 'problem' ? 'メンテ・不具合' : 'コンテンツ';
+                t === 'topics' ? '热门主题' : t === 'problem' ? '维护·问题' : '内容信息';
               return `<span class="tab-mini">${label}</span>`;
             })
             .join('');
@@ -1032,14 +1049,14 @@ function renderMain(): void {
             : '';
           const seriesBadge =
             gRec && sMeta
-              ? `<button type="button" class="series-inline-tag" data-jump-series="${gRec.series}" style="background:${sMeta.bg};color:${sMeta.textColor};border-color:${sMeta.border}" title="クリックで「${escapeHtml(sMeta.label)}」の単系列アーカイブを開く">${escapeHtml(sMeta.shortLabel)}</button>`
+              ? `<button type="button" class="series-inline-tag" data-jump-series="${gRec.series}" style="background:${sMeta.bg};color:${sMeta.textColor};border-color:${sMeta.border}" title="点击进入「${escapeHtml(sMeta.label)}」单系列档案">${escapeHtml(sMeta.shortLabel)}</button>`
               : '';
           const idolsBadge =
             gRec && gRec.idols.length > 0
               ? `<span class="tab-mini idol-mini">${escapeHtml(gRec.idols.slice(0, 3).map(formatShortIdolName).join('・'))}${gRec.idols.length > 3 ? ` +${gRec.idols.length - 3}` : ''}</span>`
               : '';
           const durBadge =
-            gRec && gRec.durationDays ? `<span class="tab-mini">${gRec.durationDays}日間</span>` : '';
+            gRec && gRec.durationDays ? `<span class="tab-mini">持续 ${gRec.durationDays} 天</span>` : '';
 
           return `
             <article class="notice-card ${bannerUrl ? '' : 'no-banner'}" data-notice-id="${escapeHtml(item.id)}" tabindex="0" role="button">
@@ -1069,7 +1086,7 @@ function renderMain(): void {
 
       return `
         <section class="month-group" id="month-${escapeHtml(g.key)}">
-          <h2 class="month-heading">${escapeHtml(g.label)}（${g.items.length}件）</h2>
+          <h2 class="month-heading">${escapeHtml(g.label)}（${g.items.length} 条）</h2>
           ${cards}
         </section>
       `;
@@ -1079,7 +1096,7 @@ function renderMain(): void {
   const remaining = filtered.length - visible.length;
   const loadMoreHtml =
     remaining > 0
-      ? `<div class="load-more-wrap"><button type="button" class="btn" id="btn-load-more">さらに表示（残り ${remaining} 件）</button></div>`
+      ? `<div class="load-more-wrap"><button type="button" class="btn" id="btn-load-more">加载更多（剩余 ${remaining} 条）</button></div>`
       : '';
 
   root.innerHTML = groupsHtml + loadMoreHtml;
@@ -1144,9 +1161,9 @@ function renderModal(): void {
 
   let bodyInner = '';
   if (state.articleLoading) {
-    bodyInner = '<div class="empty-state"><h3>本文を読み込み中…</h3></div>';
+    bodyInner = '<div class="empty-state"><h3>正在加载日文原文…</h3></div>';
   } else if (state.articleError) {
-    bodyInner = `<div class="empty-state"><h3>本文の取得に失敗しました</h3><p>${escapeHtml(state.articleError)}</p></div>`;
+    bodyInner = `<div class="empty-state"><h3>正文加载失败</h3><p>${escapeHtml(state.articleError)}</p></div>`;
   } else {
     bodyInner = `
       ${bannerUrl ? `<img class="modal-banner-preview" src="${escapeHtml(bannerUrl)}" alt="" />` : ''}
@@ -1161,7 +1178,7 @@ function renderModal(): void {
           <div style="min-width:0;">
             <div class="card-meta" style="margin-bottom:4px;">
               <span class="type-badge" style="background:${tm.bg};color:${tm.color};border-color:${tm.border};">${escapeHtml(tm.label)}</span>
-              <span class="date-str">公開：${escapeHtml(formatJstDateTime(item.openAt))} JST</span>
+              <span class="date-str">发布：${escapeHtml(formatJstDateTime(item.openAt))} JST</span>
               ${
                 item.updatedAt && item.updatedAt !== item.openAt
                   ? `<span class="date-str">更新：${escapeHtml(formatJstDateTime(item.updatedAt))} JST</span>`
@@ -1171,16 +1188,16 @@ function renderModal(): void {
             </div>
             <h2 class="modal-title">${escapeHtml(item.title)}</h2>
           </div>
-          <button type="button" class="btn btn-sm" id="modal-close">閉じる</button>
+          <button type="button" class="btn btn-sm" id="modal-close">关闭</button>
         </div>
         <div class="modal-body">${bodyInner}</div>
         <div class="modal-foot">
           <div style="display:flex;gap:6px;">
-            <button type="button" class="btn btn-sm" id="modal-prev" ${prevItem ? '' : 'disabled'}>← 前の記事</button>
-            <button type="button" class="btn btn-sm" id="modal-next" ${nextItem ? '' : 'disabled'}>次の記事 →</button>
+            <button type="button" class="btn btn-sm" id="modal-prev" ${prevItem ? '' : 'disabled'}>← 上一条</button>
+            <button type="button" class="btn btn-sm" id="modal-next" ${nextItem ? '' : 'disabled'}>下一条 →</button>
           </div>
           <div style="display:flex;gap:6px;">
-            <button type="button" class="btn btn-sm" id="modal-copy-link">リンクをコピー</button>
+            <button type="button" class="btn btn-sm" id="modal-copy-link">复制直链</button>
           </div>
         </div>
       </div>
@@ -1200,7 +1217,7 @@ function renderModal(): void {
   slot.querySelector('#modal-copy-link')?.addEventListener('click', () => {
     const shareUrl = `${location.origin}${location.pathname}${location.search}#notice=${item.id}`;
     void navigator.clipboard?.writeText(shareUrl);
-    showToast('お知らせへの直リンクをコピーしました');
+    showToast('已复制该公告的直达链接');
   });
 }
 
@@ -1226,7 +1243,7 @@ function renderWideView(): void {
   wideWrap.style.display = 'block';
 
   if (state.loadingCatalog && state.items.length === 0) {
-    wideRoot.innerHTML = `<div class="empty-state"><h3>R2 からお知らせカタログを読み込み中…</h3><p>${escapeHtml(state.gatewayUrl)}</p></div>`;
+    wideRoot.innerHTML = `<div class="empty-state"><h3>正在从 R2 加载公告目录…</h3><p>${escapeHtml(state.gatewayUrl)}</p></div>`;
     return;
   }
 

@@ -57,7 +57,7 @@ a {
 }
 
 .topbar-inner {
-  max-width: 1220px;
+  max-width: 1380px;
   margin: 0 auto;
   padding: 12px 18px;
   display: flex;
@@ -200,7 +200,7 @@ a {
 }
 
 .shell {
-  max-width: 1220px;
+  max-width: 1380px;
   margin: 0 auto;
   padding: 18px 18px 60px;
   display: grid;
@@ -790,7 +790,7 @@ mark {
 }
 
 .view-nav-inner {
-  max-width: 1220px;
+  max-width: 1380px;
   margin: 0 auto;
   padding: 6px 18px;
   display: flex;
@@ -1015,7 +1015,8 @@ mark {
 /* 2D Monthly × 上/中/下旬 Calendar Matrix */
 .cal-matrix-wrap {
   padding: 0;
-  overflow: hidden;
+  /* IMPORTANT: never use overflow: hidden on an ancestor of position: sticky */
+  overflow: visible;
 }
 
 .cal-header-row {
@@ -1024,8 +1025,18 @@ mark {
   background: #0f172a;
   color: #f8fafc;
   position: sticky;
-  top: 99px;
-  z-index: 20;
+  top: var(--topbar-h, 112px);
+  z-index: 25;
+  border-radius: 13px 13px 0 0;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16);
+}
+
+.cal-row:last-child .cal-month-cell {
+  border-bottom-left-radius: 13px;
+}
+
+.cal-row:last-child .cal-decade-cell:last-child {
+  border-bottom-right-radius: 13px;
 }
 
 .cal-h-month {
