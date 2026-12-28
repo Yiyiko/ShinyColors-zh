@@ -6,6 +6,7 @@ import {
   isZeroPlaceholderId,
   normalizeLookupText,
   normalizeStoryPath,
+  normalizeStoryPunctKey,
   stripBom,
   trimSpaces,
 } from '../core/normalize';
@@ -25,6 +26,8 @@ export interface ParsedStoryCsv {
   byId: Map<string, string>;
   /** Map from normalized original text (and `${text}#${occ}` for duplicates) -> translated text */
   byText: Map<string, string>;
+  /** Secondary fallback map keyed by width/dash/ellipsis canonicalized text */
+  byCanonText?: Map<string, string>;
   /** Map from normalized select option text -> translated option text */
   bySelect: Map<string, string>;
   /** Raw parsed dialogue/select rows */
@@ -47,8 +50,10 @@ export function parseStoryCsv(csvText: string): ParsedStoryCsv {
 
   const byId = new Map<string, string>();
   const byText = new Map<string, string>();
+  const byCanonText = new Map<string, string>();
   const bySelect = new Map<string, string>();
   const textCounts = new Map<string, number>();
+  const canonCounts = new Map<string, number>();
   const nextId = createUniqueStoryIdGenerator();
 
   let infoPath: string | null = null;
@@ -97,6 +102,14 @@ export function parseStoryCsv(csvText: string): ParsedStoryCsv {
         byText.set(normText, trans);
       }
       byText.set(`${normText}#${occ}`, trans);
+
+      const canonText = normalizeStoryPunctKey(normText);
+      const canonOcc = canonCounts.get(canonText) ?? 0;
+      canonCounts.set(canonText, canonOcc + 1);
+      if (canonOcc === 0) {
+        byCanonText.set(canonText, trans);
+      }
+      byCanonText.set(`${canonText}#${canonOcc}`, trans);
     }
   }
 
@@ -108,6 +121,7 @@ export function parseStoryCsv(csvText: string): ParsedStoryCsv {
     isAI,
     byId,
     byText,
+    byCanonText,
     bySelect,
     rowCount,
   };

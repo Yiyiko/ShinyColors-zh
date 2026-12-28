@@ -1,5 +1,10 @@
 import type { ParsedStoryCsv } from '../data/csv';
-import { createUniqueStoryIdGenerator, normalizeLookupText, trimSpaces } from './normalize';
+import {
+  createUniqueStoryIdGenerator,
+  normalizeLookupText,
+  normalizeStoryPunctKey,
+  trimSpaces,
+} from './normalize';
 
 export interface StoryItem {
   id?: string | number;
@@ -81,6 +86,7 @@ export function applyStoryTranslation(
   const { story, commMap, nameMap, tagMarker = '', onLineMatched } = options;
   const nextId = createUniqueStoryIdGenerator();
   const textCounts = new Map<string, number>();
+  const canonCounts = new Map<string, number>();
 
   const stats: StoryMatchStats = {
     totalLines: 0,
@@ -112,6 +118,9 @@ export function applyStoryTranslation(
       const norm = normalizeLookupText(originalJp);
       const occ = textCounts.get(norm) ?? 0;
       textCounts.set(norm, occ + 1);
+      const canon = normalizeStoryPunctKey(norm);
+      const canonOcc = canonCounts.get(canon) ?? 0;
+      canonCounts.set(canon, canonOcc + 1);
 
       let translated: string | undefined;
       if (story && uid && story.byId.has(uid)) {
@@ -122,6 +131,12 @@ export function applyStoryTranslation(
         stats.matchedByText += 1;
       } else if (story && story.byText.has(norm)) {
         translated = story.byText.get(norm);
+        stats.matchedByText += 1;
+      } else if (story?.byCanonText?.has(`${canon}#${canonOcc}`)) {
+        translated = story.byCanonText.get(`${canon}#${canonOcc}`);
+        stats.matchedByText += 1;
+      } else if (story?.byCanonText?.has(canon)) {
+        translated = story.byCanonText.get(canon);
         stats.matchedByText += 1;
       } else if (commMap && commMap.has(norm)) {
         translated = commMap.get(norm);

@@ -46,6 +46,20 @@ export function normalizeLookupText(str: string | null | undefined): string {
   return trimSpaces(str).normalize('NFC').replace(/\r\n?/g, '\n').replace(/\n{2,}/g, '\n');
 }
 
+/**
+ * Secondary canonical key for story dialogue matching: folds full-width ASCII digits/letters
+ * (`０-９`, `Ａ-Ｚ`, `ａ-ｚ` -> half-width) and collapses consecutive dash (`─—―`) / ellipsis (`…`)
+ * runs to fixed length so minor width/punctuation drift never drops unvoiced NPC/P lines.
+ */
+export function normalizeStoryPunctKey(str: string | null | undefined): string {
+  return normalizeLookupText(str)
+    .replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]/g, (ch) =>
+      String.fromCharCode(ch.charCodeAt(0) - 0xfee0),
+    )
+    .replace(/[─—―]{2,}/g, '──')
+    .replace(/…{2,}/g, '……');
+}
+
 export function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
