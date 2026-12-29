@@ -68,10 +68,17 @@ function createMockRepo(): DataRepository {
     'data/skill.csv': [
       'text,trans,type',
       'Vocal,Vo,noun',
+      'Dance,Da,noun',
+      'Visual,Vi,noun',
+      '思い出ゲージ,回忆值,noun',
       '編成アイドル,编成偶像,noun',
+      '$noun＆$noun＆$noun$percentUP,$1＆$2＆$3$4UP,',
       '$noun$percentUP,$1提升$2,',
       '$nameのアピール倍率$num倍UP,$1的Appeal倍率$2倍UP,',
       'デュエット[$noun],二重奏[$1],',
+      '[条件:$numターン以前],[条件:$1回合前],',
+      '[確率:$percent],[概率:$1],',
+      '[最大:$num回],[最多:$1次],',
       '[コスト:$num],[消耗:$1],',
       'プラスアピール,Plus Appeal,',
       'グローアップアピール,Grow Up Appeal,',
@@ -93,6 +100,18 @@ function createMockRepo(): DataRepository {
       'text,trans,type',
       'すべての$nounを$percent,所有的$1$2,',
       'アピール値,Appeal值,noun',
+      '思い出,回忆,',
+      'アピールUP（思い出$uk）,AppealUP（$1回忆值）,',
+      'アピールUP（思い出高）,AppealUP（高回忆值）,text',
+      'アピールUP（思い出低）,AppealUP（低回忆值）,text',
+      '人気者,人气之星,text',
+      'オールラウンダー,全才,',
+      '全ブロックのファン満足度$percent以上,全区域的粉丝满足度$1以上,',
+      'いずれかのひらめき,任意灵感,text',
+      '歌唱力のはばたき,歌唱力之振翼,text',
+      'フェスユニット編成時に$nounボーナスを$percent,编入Fes队伍时$1加成$2,',
+      'フェスユニット編成時にすべての基礎能力値$percent,编入Fes队伍时所有基础能力值$1,',
+      'Vocal,Vocal,noun',
     ].join('\n') + '\n',
     'data/etc/ex-skill.csv': 'text,trans,type\n$noun初期値,$1初始值,\nVocal,Vo,noun\n',
     'data/etc/idol-filter.csv': [
@@ -1185,5 +1204,169 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     expect(resolved).toBe(true);
     expect(Date.now() - start).toBeLessThan(200);
     expect(diag.getSnapshot().errors.some((e) => e.message.includes('fail-open'))).toBe(true);
+  });
+
+  it('translates G.R.A.D. abilities, S.T.E.P. growths/know-how books, and avoids partial short-circuit & greedy quote bugs', async () => {
+    const repo = createMockRepo();
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+    const fakeProto = { push: Array.prototype.push };
+
+    installApiHook({ modules: makeModules(), repo, diag, editor }, { targetArrayProto: fakeProto });
+
+    const queue: any[] = [];
+    const dispatchViaQueue = async (method: string, path: string, body: Record<string, unknown>) => {
+      let captured: any = null;
+      const item = {
+        method,
+        path,
+        options: {},
+        resolve: (res: any) => {
+          captured = res.body;
+        },
+      };
+      if (queue.length === 0) fakeProto.push.call(queue, item);
+      else queue.push(item);
+      await queue[queue.length - 1].resolve({ body });
+      return captured;
+    };
+
+    // 1. POST userProduceAreas: abilities[] (quoted acquireComment/releaseComment + conditions) + area growths
+    const areas = await dispatchViaQueue('POST', 'userProduceAreas', {
+      abilities: [
+        {
+          name: '人気者',
+          comment: 'すべてのアピール値を＋5%',
+          acquireComment:
+            '全ブロックのファン満足度20％以上。「アピールUP（思い出低）」「アピールUP（思い出高）」「人気者」「オールラウンダー◎」を習得',
+          releaseComment: '「アピールUP（思い出低）」「アピールUP（思い出高）」を習得',
+          produceAbilityAcquireConditionComments: [{ name: 'いずれかのひらめき' }],
+        },
+      ],
+      userProduceAreas: [
+        {
+          produce: { title: 'W.I.N.G.編' },
+          userProduceGrowths: [
+            {
+              produceGrowth: {
+                name: '歌唱力のはばたき',
+                ability: { name: '歌唱力のはばたき', comment: 'フェスユニット編成時にVocalボーナスを＋3％' },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(areas.abilities[0].name).toBe('人气之星');
+    expect(areas.abilities[0].comment).toBe('所有的Appeal值＋5%');
+    expect(areas.abilities[0].acquireComment).toBe(
+      '全区域的粉丝满足度20％以上。「AppealUP（低回忆值）」「AppealUP（高回忆值）」「人气之星」「全才◎」习得',
+    );
+    expect(areas.abilities[0].releaseComment).toBe('「AppealUP（低回忆值）」「AppealUP（高回忆值）」习得');
+    expect(areas.abilities[0].produceAbilityAcquireConditionComments[0].name).toBe('任意灵感');
+    expect(areas.userProduceAreas[0].produce.title).toBe('W.I.N.G.篇');
+    expect(areas.userProduceAreas[0].userProduceGrowths[0].produceGrowth.name).toBe('歌唱力之振翼');
+    expect(areas.userProduceAreas[0].userProduceGrowths[0].produceGrowth.ability.name).toBe('歌唱力之振翼');
+    expect(areas.userProduceAreas[0].userProduceGrowths[0].produceGrowth.ability.comment).toBe(
+      '编入Fes队伍时Vocal加成＋3％',
+    );
+
+    const commaAcq = await dispatchViaQueue('POST', 'userProduceAreas', {
+      abilities: [
+        {
+          name: '人気者',
+          acquireComment: '全ブロックのファン満足度20％以上、「人気者」を習得',
+        },
+      ],
+    });
+    expect(commaAcq.abilities[0].acquireComment).toBe('全区域的粉丝满足度20％以上、「人气之星」习得');
+
+    // 2. GET userProduces/growths (including passiveSkill)
+    const growths = await dispatchViaQueue('GET', 'userProduces/growths', {
+      userProduceGrowths: [
+        {
+          produceGrowth: {
+            name: '歌唱力のはばたき',
+            passiveSkill: { comment: 'Vocal20％UP' },
+          },
+        },
+      ],
+    });
+    expect(growths.userProduceGrowths[0].produceGrowth.name).toBe('歌唱力之振翼');
+    expect(growths.userProduceGrowths[0].produceGrowth.passiveSkill.comment).toBe('Vo提升20％');
+
+    // 3. GET userKnowHowBooks & recommend: bare `思い出` must not short-circuit skillMatcher
+    const kh = await dispatchViaQueue('GET', 'userKnowHowBooks', {
+      individualities: [
+        {
+          name: 'WING優勝',
+          description: 'Vocal＆Dance＆Visual55％UP/思い出ゲージ5％UP[条件:2ターン以前][確率:10%][最大:1回]',
+          growth: { name: '歌唱力のはばたき' },
+        },
+        {
+          name: '基礎能力値UP',
+          description: 'フェスユニット編成時にすべての基礎能力値＋3%',
+        },
+      ],
+    });
+    expect(kh.individualities[0].description).toBe(
+      'Vo＆Da＆Vi55％UP/回忆值提升5％[条件:2回合前][概率:10%][最多:1次]',
+    );
+    expect(kh.individualities[0].growth.name).toBe('歌唱力之振翼');
+    expect(kh.individualities[1].description).toBe('编入Fes队伍时所有基础能力值＋3%');
+
+    const rec = await dispatchViaQueue('GET', 'userDecks/54112752/userKnowHowBooks/recommend', {
+      userKnowHowBooks: [
+        {
+          userKnowHowBookIndividualities: [
+            { individuality: { name: '人気者', description: 'フェスユニット編成時にすべての基礎能力値＋3%' } },
+          ],
+        },
+      ],
+    });
+    expect(rec.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.name).toBe('人气之星');
+    expect(rec.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.description).toBe(
+      '编入Fes队伍时所有基础能力值＋3%',
+    );
+
+    // 4. POST produces/actions/endWeek, finish, act, and result (userKnowHowBooks)
+    const endWeek = await dispatchViaQueue('POST', 'produces/actions/endWeek', {
+      availableIndividualities: [{ description: 'フェスユニット編成時にすべての基礎能力値＋3%' }],
+      userProduceIdol: { activeSkills: [{ comment: 'Vocal15％UP' }] },
+    });
+    expect(endWeek.availableIndividualities[0].description).toBe('编入Fes队伍时所有基础能力值＋3%');
+    expect(endWeek.userProduceIdol.activeSkills[0].comment).toBe('Vo提升15％');
+
+    const finished = await dispatchViaQueue('POST', 'produces/actions/finish', {
+      userProduceIdol: { activeSkills: [{ comment: 'Vocal25％UP' }] },
+    });
+    expect(finished.userProduceIdol.activeSkills[0].comment).toBe('Vo提升25％');
+
+    const acted = await dispatchViaQueue('POST', 'produces/actions/act', {
+      supportSkills: [
+        {
+          name: 'ボーカルマスタリー',
+          description: '一緒にボーカルレッスンをすると集中力＋5',
+          replaceDescriptions: [{ description: '一緒にボーカルレッスンをすると集中力＋10' }],
+        },
+      ],
+    });
+    expect(acted.supportSkills[0].name).toBe('Vo精通');
+    expect(acted.supportSkills[0].description).toBe('一起参加声乐课时集中力＋5');
+    expect(acted.supportSkills[0].replaceDescriptions[0].description).toBe('一起参加声乐课时集中力＋10');
+
+    const result = await dispatchViaQueue('POST', 'produces/actions/result', {
+      userKnowHowBooks: [
+        {
+          userKnowHowBookIndividualities: [
+            { individuality: { name: '人気者', description: 'すべてのアピール値を＋3%' } },
+          ],
+        },
+      ],
+    });
+    expect(result.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.name).toBe('人气之星');
+    expect(result.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.description).toBe(
+      '所有的Appeal值＋3%',
+    );
   });
 });

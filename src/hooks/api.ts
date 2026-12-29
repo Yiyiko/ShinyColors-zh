@@ -129,6 +129,120 @@ function translateMissionList(
   }
 }
 
+const JP_KANA_RE = /[\u3040-\u30ff]/;
+const JP_KANA_GLOBAL_RE = /[\u3040-\u30ff]/g;
+const QUOTED_JP_RE = /「([^」]+)」/g;
+
+function countKana(text: string): number {
+  return (text.match(JP_KANA_GLOBAL_RE) ?? []).length;
+}
+
+/**
+ * Translates skill/ability strings across two matchers without letting a partial
+ * hit (e.g. grad-skill's bare `思い出` -> `回忆` rule) short-circuit a fuller match
+ * from the other table.
+ */
+function translateBestText(
+  raw: string,
+  primary: TemplateTextMatcher,
+  secondary?: TemplateTextMatcher,
+): string {
+  const p = primary.translate(raw);
+  if (!secondary) return p;
+  if (p === raw) return secondary.translate(raw);
+  if (!JP_KANA_RE.test(p)) return p;
+
+  let best = p;
+  let bestKana = countKana(p);
+
+  const s = secondary.translate(raw);
+  if (s !== raw) {
+    const sKana = countKana(s);
+    if (sKana < bestKana || (!JP_KANA_RE.test(s) && sKana === 0)) {
+      best = s;
+      bestKana = sKana;
+    }
+  }
+
+  if (bestKana > 0) {
+    const chained = secondary.translate(p);
+    if (chained !== p) {
+      const cKana = countKana(chained);
+      if (cKana < bestKana) {
+        best = chained;
+      }
+    }
+  }
+  return best;
+}
+
+function translateBestField(
+  obj: Record<string, unknown> | null | undefined,
+  key: string,
+  primary: TemplateTextMatcher,
+  secondary?: TemplateTextMatcher,
+): boolean {
+  if (!obj || typeof obj[key] !== 'string') return false;
+  const before = obj[key] as string;
+  const after = translateBestText(before, primary, secondary);
+  if (after !== before) {
+    obj[key] = after;
+    return true;
+  }
+  return false;
+}
+
+function translateAcquireOutsideChunk(
+  chunk: string,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): string {
+  if (!chunk) return chunk;
+  const normalized = chunk.startsWith('を習得') ? `习得${chunk.slice(3)}` : chunk;
+  if (!JP_KANA_RE.test(normalized)) return normalized;
+  return normalized
+    .split('、')
+    .map((seg) => (seg ? translateBestText(seg, gradMatcher, skillMatcher) : seg))
+    .join('、');
+}
+
+/**
+ * Translates ability acquire/release comments clause-by-clause and inside `「...」`
+ * quotes so greedy `$uk` templates cannot swallow across adjacent quoted ability names
+ * and `type=text` ability names still match.
+ */
+function translateAcquireCommentText(
+  raw: string,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): string {
+  if (!raw || !raw.trim()) return raw;
+  return raw
+    .split('。')
+    .map((part) => {
+      if (!part) return part;
+      if (!part.includes('「') || !part.includes('」')) {
+        return translateBestText(part, gradMatcher, skillMatcher);
+      }
+      let out = '';
+      let cursor = 0;
+      QUOTED_JP_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = QUOTED_JP_RE.exec(part)) !== null) {
+        if (match.index > cursor) {
+          out += translateAcquireOutsideChunk(part.slice(cursor, match.index), gradMatcher, skillMatcher);
+        }
+        out += `「${translateBestText(match[1], gradMatcher, skillMatcher)}」`;
+        cursor = match.index + match[0].length;
+      }
+      if (cursor < part.length) {
+        out += translateAcquireOutsideChunk(part.slice(cursor), gradMatcher, skillMatcher);
+      }
+      return out;
+    })
+    .join('。');
+}
+
 function translateSkillObject(
   obj: unknown,
   skillMatcher: TemplateTextMatcher,
@@ -140,21 +254,15 @@ function translateSkillObject(
     return;
   }
   const rec = obj as Record<string, unknown>;
-  if (!skillMatcher.translateField(rec, 'name') && gradMatcher) {
-    gradMatcher.translateField(rec, 'name');
-  }
-  if (!skillMatcher.translateField(rec, 'comment') && gradMatcher) {
-    gradMatcher.translateField(rec, 'comment');
-  }
+  translateBestField(rec, 'name', skillMatcher, gradMatcher);
+  translateBestField(rec, 'comment', skillMatcher, gradMatcher);
   skillMatcher.translateField(rec, 'releaseConditions');
   if (Array.isArray(rec.skillEffects)) {
     for (const eff of rec.skillEffects) {
       if (eff && typeof eff === 'object') {
         const effRec = eff as Record<string, unknown>;
-        skillMatcher.translateField(effRec, 'effectName');
-        if (!skillMatcher.translateField(effRec, 'effectDescription') && gradMatcher) {
-          gradMatcher.translateField(effRec, 'effectDescription');
-        }
+        translateBestField(effRec, 'effectName', skillMatcher, gradMatcher);
+        translateBestField(effRec, 'effectDescription', skillMatcher, gradMatcher);
       }
     }
   }
@@ -162,10 +270,10 @@ function translateSkillObject(
     for (let i = 0; i < rec.skillDescriptions.length; i++) {
       const desc = rec.skillDescriptions[i];
       if (typeof desc === 'string') {
-        rec.skillDescriptions[i] = skillMatcher.translate(desc);
+        rec.skillDescriptions[i] = translateBestText(desc, skillMatcher, gradMatcher);
       } else if (desc && typeof desc === 'object') {
-        skillMatcher.translateField(desc as Record<string, unknown>, 'comment');
-        skillMatcher.translateField(desc as Record<string, unknown>, 'description');
+        translateBestField(desc as Record<string, unknown>, 'comment', skillMatcher, gradMatcher);
+        translateBestField(desc as Record<string, unknown>, 'description', skillMatcher, gradMatcher);
       }
     }
   }
@@ -182,7 +290,7 @@ function translateSkillObject(
   }
   if (rec.growthSkill && typeof rec.growthSkill === 'object') {
     const gs = rec.growthSkill as Record<string, unknown>;
-    skillMatcher.translateField(gs, 'name');
+    translateBestField(gs, 'name', skillMatcher, gradMatcher);
     if (Array.isArray(gs.levels)) {
       for (const lvl of gs.levels) {
         translateSkillObject(lvl, skillMatcher, gradMatcher);
@@ -205,23 +313,83 @@ function translateAbilityObject(
   if (rec.ability && typeof rec.ability === 'object') {
     translateAbilityObject(rec.ability, gradMatcher, skillMatcher);
   }
-  if (!gradMatcher.translateField(rec, 'name')) {
-    skillMatcher.translateField(rec, 'name');
+  translateBestField(rec, 'name', gradMatcher, skillMatcher);
+  translateBestField(rec, 'comment', gradMatcher, skillMatcher);
+  for (const field of ['acquireComment', 'releaseComment'] as const) {
+    if (typeof rec[field] === 'string' && rec[field]) {
+      const next = translateAcquireCommentText(rec[field] as string, gradMatcher, skillMatcher);
+      if (next !== rec[field]) rec[field] = next;
+    }
   }
-  if (!gradMatcher.translateField(rec, 'comment')) {
-    skillMatcher.translateField(rec, 'comment');
+  if (Array.isArray(rec.produceAbilityAcquireConditionComments)) {
+    for (const cond of rec.produceAbilityAcquireConditionComments) {
+      if (cond && typeof cond === 'object') {
+        translateBestField(cond as Record<string, unknown>, 'name', gradMatcher, skillMatcher);
+      }
+    }
   }
   if (Array.isArray(rec.skillEffects)) {
     for (const eff of rec.skillEffects) {
       if (eff && typeof eff === 'object') {
         const effRec = eff as Record<string, unknown>;
-        if (!gradMatcher.translateField(effRec, 'effectName')) {
-          skillMatcher.translateField(effRec, 'effectName');
-        }
-        if (!gradMatcher.translateField(effRec, 'effectDescription')) {
-          skillMatcher.translateField(effRec, 'effectDescription');
-        }
+        translateBestField(effRec, 'effectName', gradMatcher, skillMatcher);
+        translateBestField(effRec, 'effectDescription', gradMatcher, skillMatcher);
       }
+    }
+  }
+}
+
+function translateGrowthList(
+  list: unknown,
+  skillMatcher: TemplateTextMatcher,
+  gradMatcher: TemplateTextMatcher,
+): void {
+  if (!Array.isArray(list)) return;
+  for (const g of list) {
+    const pg = (g as { produceGrowth?: Record<string, unknown> } | null)?.produceGrowth;
+    if (!pg || typeof pg !== 'object') continue;
+    translateBestField(pg, 'name', gradMatcher, skillMatcher);
+    translateSkillObject(pg.activeSkill, skillMatcher, gradMatcher);
+    translateSkillObject(pg.passiveSkill, skillMatcher, gradMatcher);
+    translateAbilityObject(pg.ability, gradMatcher, skillMatcher);
+  }
+}
+
+function translateIndividualityObject(
+  ind: unknown,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): void {
+  if (!ind || typeof ind !== 'object') return;
+  const rec = ind as Record<string, unknown>;
+  translateBestField(rec, 'name', gradMatcher, skillMatcher);
+  translateBestField(rec, 'description', gradMatcher, skillMatcher);
+  if (rec.growth && typeof rec.growth === 'object') {
+    const g = rec.growth as Record<string, unknown>;
+    translateBestField(g, 'name', gradMatcher, skillMatcher);
+    translateAbilityObject(g.ability, gradMatcher, skillMatcher);
+    translateSkillObject(g.passiveSkill, skillMatcher, gradMatcher);
+    translateSkillObject(g.activeSkill, skillMatcher, gradMatcher);
+  }
+}
+
+function translateKnowHowBooks(
+  books: unknown,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): void {
+  if (!Array.isArray(books)) return;
+  for (const book of books) {
+    if (!book || typeof book !== 'object') continue;
+    const entries = (book as { userKnowHowBookIndividualities?: unknown })
+      .userKnowHowBookIndividualities;
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      translateIndividualityObject(
+        (entry as { individuality?: unknown } | null)?.individuality,
+        gradMatcher,
+        skillMatcher,
+      );
     }
   }
 }
@@ -517,6 +685,8 @@ export function registerDefaultApiRoutes(
     translateSkillObject(data.passiveSkills, skillMatcher, gradMatcher);
     translateSkillObject(data.quickSkills, skillMatcher, gradMatcher);
     translateAbilityObject(data.abilities, gradMatcher, skillMatcher);
+    translateAbilityObject(data.userProduceAbilities, gradMatcher, skillMatcher);
+    translateAbilityObject(data.produceAbilities, gradMatcher, skillMatcher);
 
     translateFesIdolSkills(data.userFesIdol, skillMatcher, gradMatcher);
     if (Array.isArray(data.userFesIdols)) {
@@ -551,17 +721,29 @@ export function registerDefaultApiRoutes(
         translateAbilityObject(rec.ability, gradMatcher, skillMatcher);
       }
     }
-    if (Array.isArray(data.userProduceGrowths)) {
-      for (const g of data.userProduceGrowths) {
-        const pg = (g as { produceGrowth?: Record<string, unknown> } | null)?.produceGrowth;
-        if (!pg || typeof pg !== 'object') continue;
-        if (!skillMatcher.translateField(pg, 'name')) {
-          gradMatcher.translateField(pg, 'name');
+    translateGrowthList(data.userProduceGrowths, skillMatcher, gradMatcher);
+    if (Array.isArray(data.userProduceAreas)) {
+      for (const area of data.userProduceAreas) {
+        if (area && typeof area === 'object') {
+          translateGrowthList(
+            (area as { userProduceGrowths?: unknown }).userProduceGrowths,
+            skillMatcher,
+            gradMatcher,
+          );
         }
-        translateSkillObject(pg.activeSkill, skillMatcher, gradMatcher);
-        translateAbilityObject(pg.ability, gradMatcher, skillMatcher);
       }
     }
+    if (Array.isArray(data.individualities)) {
+      for (const ind of data.individualities) {
+        translateIndividualityObject(ind, gradMatcher, skillMatcher);
+      }
+    }
+    if (Array.isArray(data.availableIndividualities)) {
+      for (const ind of data.availableIndividualities) {
+        translateIndividualityObject(ind, gradMatcher, skillMatcher);
+      }
+    }
+    translateKnowHowBooks(data.userKnowHowBooks, gradMatcher, skillMatcher);
     translateAuditionRewards(data.produceAuditions, skillMatcher, gradMatcher);
     if (Array.isArray(data.produceAuditionSchedules)) {
       for (const sch of data.produceAuditionSchedules) {
@@ -607,6 +789,8 @@ export function registerDefaultApiRoutes(
       'userProduces',
       'userProduces/skillPanels',
       'userProduces/growths',
+      'userKnowHowBooks',
+      'userDecks/{num}/userKnowHowBooks/recommend',
       'produces/{num}/decks',
       'poker/produceDecks(\\?.*)?',
       'poker/fesDecks',
@@ -616,7 +800,12 @@ export function registerDefaultApiRoutes(
   );
   router.register(
     'POST',
-    ['userProduces/skillPanels/{num}', 'produces/actions/(resume|next|act|result)', 'produces/{num}/actions/ready'],
+    [
+      'userProduceAreas',
+      'userProduces/skillPanels/{num}',
+      'produces/actions/(resume|next|act|endWeek|result|finish)',
+      'produces/{num}/actions/ready',
+    ],
     handleSkills,
   );
   router.register('PUT', ['userProduces/growths'], handleSkills);
@@ -822,7 +1011,7 @@ export function registerDefaultApiRoutes(
     [
       'produces/{num}/actions/ready',
       'userSupportIdols/{num}/produceExSkills/{num}/actions/set',
-      'produces/actions/(resume|next)',
+      'produces/actions/(resume|next|act)',
       'userProduces/skillPanels/{num}',
     ],
     handleSupportSkills,
@@ -1000,11 +1189,17 @@ export function registerDefaultApiRoutes(
     }
     const up = (data.userProduce as { produce?: Record<string, unknown> } | undefined)?.produce;
     if (up) titleMatcher.translateField(up, 'title');
+    if (Array.isArray(data.userProduceAreas)) {
+      for (const area of data.userProduceAreas) {
+        const p = (area as { produce?: Record<string, unknown> } | null)?.produce;
+        if (p) titleMatcher.translateField(p, 'title');
+      }
+    }
   };
   router.register('GET', ['userProduceAreas'], handleProduceTitles);
   router.register(
     'POST',
-    ['myPage', 'produces/actions/(resume|next|finish|act)', 'produceTeachings/resume'],
+    ['myPage', 'userProduceAreas', 'produces/actions/(resume|next|finish|act)', 'produceTeachings/resume'],
     handleProduceTitles,
   );
 
