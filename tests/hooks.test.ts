@@ -59,7 +59,14 @@ function createMockRepo(): DataRepository {
     ].join('\n'),
     'data/phrase.csv': 'id,text,trans\nhome.btn,ホーム,主页\n',
     'data/common.csv': 'text,trans\n昇格ライン,升格分数线\n',
-    'data/type-text.csv': 'text,trans\n頑張ろう！,加油！\nこんにちは\\n世界,你好\\n世界\n',
+    'data/type-text.csv': [
+      'text,trans',
+      '頑張ろう！,加油！',
+      'こんにちは\\n世界,你好\\n世界',
+      'プロデューサーさん、シーズン１が終了しました\\n次も頑張っていきましょう～,制作人，第一季度结束了\\n接下来也继续加油吧～',
+      'プロデュースお疲れ様でした\\nこの後は、フェスへ参加してみましょう！,制作人辛苦了\\n那么等一下试试参加Fes吧！',
+      'ご苦労だったな。次回も頑張ってもらうぞ！\\n期待しているからな,辛苦你了。下次也要继续加油哦！\\n我很期待你的表现',
+    ].join('\n') + '\n',
     'data/comm-story.csv': 'text,trans\nお疲れ様,辛苦了\n',
     'data/name.csv': 'name,trans\nプロデューサー,制作人\n真乃,真乃\n',
     'data/etc/idol-name.csv': 'name,trans\n櫻木真乃,樱木真乃\n風野 灯織,风野 灯织\n',
@@ -1329,18 +1336,30 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
       '编入Fes队伍时所有基础能力值＋3%',
     );
 
-    // 4. POST produces/actions/endWeek, finish, act, and result (userKnowHowBooks)
+    // 4. POST produces/actions/endWeek, finish, act, and result (userKnowHowBooks + staff/president comments)
     const endWeek = await dispatchViaQueue('POST', 'produces/actions/endWeek', {
       availableIndividualities: [{ description: 'フェスユニット編成時にすべての基礎能力値＋3%' }],
       userProduceIdol: { activeSkills: [{ comment: 'Vocal15％UP' }] },
+      produceStaffSeasonComments: [
+        { comment: 'プロデューサーさん、シーズン１が終了しました\n次も頑張っていきましょう～' },
+      ],
     });
     expect(endWeek.availableIndividualities[0].description).toBe('编入Fes队伍时所有基础能力值＋3%');
     expect(endWeek.userProduceIdol.activeSkills[0].comment).toBe('Vo提升15％');
+    expect(endWeek.produceStaffSeasonComments[0].comment).toBe(
+      '制作人，第一季度结束了\n接下来也继续加油吧～',
+    );
 
     const finished = await dispatchViaQueue('POST', 'produces/actions/finish', {
       userProduceIdol: { activeSkills: [{ comment: 'Vocal25％UP' }] },
+      producePresidentComments: [
+        { comment: 'ご苦労だったな。次回も頑張ってもらうぞ！\n期待しているからな' },
+      ],
     });
     expect(finished.userProduceIdol.activeSkills[0].comment).toBe('Vo提升25％');
+    expect(finished.producePresidentComments[0].comment).toBe(
+      '辛苦你了。下次也要继续加油哦！\n我很期待你的表现',
+    );
 
     const acted = await dispatchViaQueue('POST', 'produces/actions/act', {
       supportSkills: [
@@ -1363,10 +1382,16 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
           ],
         },
       ],
+      produceStaffEndingComments: [
+        { comment: 'プロデュースお疲れ様でした\nこの後は、フェスへ参加してみましょう！' },
+      ],
     });
     expect(result.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.name).toBe('人气之星');
     expect(result.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.description).toBe(
       '所有的Appeal值＋3%',
+    );
+    expect(result.produceStaffEndingComments[0].comment).toBe(
+      '制作人辛苦了\n那么等一下试试参加Fes吧！',
     );
   });
 });

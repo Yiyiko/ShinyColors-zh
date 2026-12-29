@@ -1460,8 +1460,10 @@ export function registerDefaultApiRoutes(
     for (const k of [
       'produceStaffComments',
       'produceStaffConcertComments',
+      'produceStaffEndingComments',
       'produceStaffFailComments',
       'produceStaffSeasonComments',
+      'producePresidentComments',
       'characterTrustLevelUpComments',
     ]) {
       if (Array.isArray(data[k])) list.push(...(data[k] as unknown[]));
@@ -1509,7 +1511,7 @@ export function registerDefaultApiRoutes(
   router.register(
     'POST',
     [
-      'produces/actions/(resume|next|endWeek|act|result)',
+      'produces/actions/(resume|next|endWeek|act|result|finish)',
       'produces/({num}/audition|concert)/actions/(start|finish)',
     ],
     handleProduceVoices,
