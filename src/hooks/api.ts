@@ -132,6 +132,15 @@ function translateMissionList(
 const JP_KANA_RE = /[\u3040-\u30ff]/;
 const JP_KANA_GLOBAL_RE = /[\u3040-\u30ff]/g;
 const QUOTED_JP_RE = /「([^」]+)」/g;
+const ABILITY_SCENARIO_TAG_RE =
+  /^([\s\S]+?)([（(])(G\.R\.A\.D\.|W\.I\.N\.G\.|S\.T\.E\.P\.|Landing Point|ファン感謝祭|say\s*"Halo"|トワコレ|パラコレ|マイコレ|Vo|Da|Vi|Me|SP)([）)])([＋+○◎]*)$/;
+const ABILITY_RANK_SUFFIX_RE = /^([\s\S]+?)([＋+○◎]+)$/;
+const SCENARIO_TAG_TRANSLATIONS: Record<string, string> = {
+  ファン感謝祭: '粉丝感谢祭',
+  トワコレ: 'TowaColle',
+  パラコレ: 'ParaColle',
+  マイコレ: 'MyColle',
+};
 
 function countKana(text: string): number {
   return (text.match(JP_KANA_GLOBAL_RE) ?? []).length;
@@ -165,11 +174,22 @@ function translateBestText(
   }
 
   if (bestKana > 0) {
-    const chained = secondary.translate(p);
-    if (chained !== p) {
-      const cKana = countKana(chained);
+    const chainedP = secondary.translate(p);
+    if (chainedP !== p) {
+      const cKana = countKana(chainedP);
       if (cKana < bestKana) {
-        best = chained;
+        best = chainedP;
+        bestKana = cKana;
+      }
+    }
+  }
+
+  if (bestKana > 0 && s !== raw) {
+    const chainedS = primary.translate(s);
+    if (chainedS !== s) {
+      const cKana = countKana(chainedS);
+      if (cKana < bestKana) {
+        best = chainedS;
       }
     }
   }
@@ -185,6 +205,120 @@ function translateBestField(
   if (!obj || typeof obj[key] !== 'string') return false;
   const before = obj[key] as string;
   const after = translateBestText(before, primary, secondary);
+  if (after !== before) {
+    obj[key] = after;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Translates ability / know-how names including derived know-how variants that append
+ * scenario tags like `(G.R.A.D.)`, `(W.I.N.G.)`, `(S.T.E.P.)`, `(say "Halo")` or
+ * trailing rank marks (`＋`, `○`, `◎`) onto `type=text` dictionary entries.
+ */
+function translateAbilityNameText(
+  raw: string,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): string {
+  if (!raw || !raw.trim()) return raw;
+  const direct = translateBestText(raw, gradMatcher, skillMatcher);
+  if (direct !== raw && !JP_KANA_RE.test(direct)) return direct;
+
+  let best = direct;
+  let bestKana = countKana(direct);
+
+  const tagMatch = ABILITY_SCENARIO_TAG_RE.exec(raw);
+  if (tagMatch) {
+    const [, base, openParen, tagBody, closeParen, rankSuffix] = tagMatch;
+    const translatedBase = translateAbilityNameText(base, gradMatcher, skillMatcher);
+    const translatedTag = SCENARIO_TAG_TRANSLATIONS[tagBody] ?? tagBody;
+    const candidate = `${translatedBase}${openParen}${translatedTag}${closeParen}${rankSuffix}`;
+    if (candidate !== raw) {
+      const cKana = countKana(candidate);
+      if (cKana < bestKana || (best === raw && candidate !== raw)) {
+        best = candidate;
+        bestKana = cKana;
+      }
+    }
+  }
+
+  if (bestKana > 0 || best === raw) {
+    const rankMatch = ABILITY_RANK_SUFFIX_RE.exec(raw);
+    if (rankMatch) {
+      const [, base, rankSuffix] = rankMatch;
+      const translatedBase = translateBestText(base, gradMatcher, skillMatcher);
+      if (translatedBase !== base) {
+        const candidate = `${translatedBase}${rankSuffix}`;
+        const cKana = countKana(candidate);
+        if (cKana < bestKana || (best === raw && candidate !== raw)) {
+          best = candidate;
+        }
+      }
+    }
+  }
+
+  return best;
+}
+
+function translateAbilityNameField(
+  obj: Record<string, unknown> | null | undefined,
+  key: string,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): boolean {
+  if (!obj || typeof obj[key] !== 'string') return false;
+  const before = obj[key] as string;
+  const after = translateAbilityNameText(before, gradMatcher, skillMatcher);
+  if (after !== before) {
+    obj[key] = after;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Translates ability / know-how descriptions, translating quoted `「...」` ability
+ * references (such as `※習得可能アビリティ「パーフェクトリィ」`) separately so
+ * exact `type=text` ability names inside quotes still resolve cleanly.
+ */
+function translateAbilityDescriptionText(
+  raw: string,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): string {
+  if (!raw || !raw.trim()) return raw;
+  const direct = translateBestText(raw, gradMatcher, skillMatcher);
+  if (!JP_KANA_RE.test(direct)) return direct;
+  if (!raw.includes('「') || !raw.includes('」')) return direct;
+
+  let out = '';
+  let cursor = 0;
+  QUOTED_JP_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = QUOTED_JP_RE.exec(raw)) !== null) {
+    if (match.index > cursor) {
+      out += translateBestText(raw.slice(cursor, match.index), gradMatcher, skillMatcher);
+    }
+    out += `「${translateAbilityNameText(match[1], gradMatcher, skillMatcher)}」`;
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < raw.length) {
+    out += translateBestText(raw.slice(cursor), gradMatcher, skillMatcher);
+  }
+  return countKana(out) <= countKana(direct) ? out : direct;
+}
+
+function translateAbilityDescriptionField(
+  obj: Record<string, unknown> | null | undefined,
+  key: string,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): boolean {
+  if (!obj || typeof obj[key] !== 'string') return false;
+  const before = obj[key] as string;
+  const after = translateAbilityDescriptionText(before, gradMatcher, skillMatcher);
   if (after !== before) {
     obj[key] = after;
     return true;
@@ -232,7 +366,7 @@ function translateAcquireCommentText(
         if (match.index > cursor) {
           out += translateAcquireOutsideChunk(part.slice(cursor, match.index), gradMatcher, skillMatcher);
         }
-        out += `「${translateBestText(match[1], gradMatcher, skillMatcher)}」`;
+        out += `「${translateAbilityNameText(match[1], gradMatcher, skillMatcher)}」`;
         cursor = match.index + match[0].length;
       }
       if (cursor < part.length) {
@@ -313,8 +447,8 @@ function translateAbilityObject(
   if (rec.ability && typeof rec.ability === 'object') {
     translateAbilityObject(rec.ability, gradMatcher, skillMatcher);
   }
-  translateBestField(rec, 'name', gradMatcher, skillMatcher);
-  translateBestField(rec, 'comment', gradMatcher, skillMatcher);
+  translateAbilityNameField(rec, 'name', gradMatcher, skillMatcher);
+  translateAbilityDescriptionField(rec, 'comment', gradMatcher, skillMatcher);
   for (const field of ['acquireComment', 'releaseComment'] as const) {
     if (typeof rec[field] === 'string' && rec[field]) {
       const next = translateAcquireCommentText(rec[field] as string, gradMatcher, skillMatcher);
@@ -324,7 +458,7 @@ function translateAbilityObject(
   if (Array.isArray(rec.produceAbilityAcquireConditionComments)) {
     for (const cond of rec.produceAbilityAcquireConditionComments) {
       if (cond && typeof cond === 'object') {
-        translateBestField(cond as Record<string, unknown>, 'name', gradMatcher, skillMatcher);
+        translateAbilityNameField(cond as Record<string, unknown>, 'name', gradMatcher, skillMatcher);
       }
     }
   }
@@ -339,6 +473,19 @@ function translateAbilityObject(
   }
 }
 
+function translateProduceGrowthObject(
+  pg: unknown,
+  skillMatcher: TemplateTextMatcher,
+  gradMatcher: TemplateTextMatcher,
+): void {
+  if (!pg || typeof pg !== 'object') return;
+  const rec = pg as Record<string, unknown>;
+  translateAbilityNameField(rec, 'name', gradMatcher, skillMatcher);
+  translateSkillObject(rec.activeSkill, skillMatcher, gradMatcher);
+  translateSkillObject(rec.passiveSkill, skillMatcher, gradMatcher);
+  translateAbilityObject(rec.ability, gradMatcher, skillMatcher);
+}
+
 function translateGrowthList(
   list: unknown,
   skillMatcher: TemplateTextMatcher,
@@ -347,11 +494,7 @@ function translateGrowthList(
   if (!Array.isArray(list)) return;
   for (const g of list) {
     const pg = (g as { produceGrowth?: Record<string, unknown> } | null)?.produceGrowth;
-    if (!pg || typeof pg !== 'object') continue;
-    translateBestField(pg, 'name', gradMatcher, skillMatcher);
-    translateSkillObject(pg.activeSkill, skillMatcher, gradMatcher);
-    translateSkillObject(pg.passiveSkill, skillMatcher, gradMatcher);
-    translateAbilityObject(pg.ability, gradMatcher, skillMatcher);
+    translateProduceGrowthObject(pg, skillMatcher, gradMatcher);
   }
 }
 
@@ -362,14 +505,28 @@ function translateIndividualityObject(
 ): void {
   if (!ind || typeof ind !== 'object') return;
   const rec = ind as Record<string, unknown>;
-  translateBestField(rec, 'name', gradMatcher, skillMatcher);
-  translateBestField(rec, 'description', gradMatcher, skillMatcher);
+  translateAbilityNameField(rec, 'name', gradMatcher, skillMatcher);
+  translateAbilityDescriptionField(rec, 'description', gradMatcher, skillMatcher);
   if (rec.growth && typeof rec.growth === 'object') {
-    const g = rec.growth as Record<string, unknown>;
-    translateBestField(g, 'name', gradMatcher, skillMatcher);
-    translateAbilityObject(g.ability, gradMatcher, skillMatcher);
-    translateSkillObject(g.passiveSkill, skillMatcher, gradMatcher);
-    translateSkillObject(g.activeSkill, skillMatcher, gradMatcher);
+    translateProduceGrowthObject(rec.growth, skillMatcher, gradMatcher);
+  }
+}
+
+function translateKnowHowBookObject(
+  book: unknown,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): void {
+  if (!book || typeof book !== 'object') return;
+  const entries = (book as { userKnowHowBookIndividualities?: unknown })
+    .userKnowHowBookIndividualities;
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    translateIndividualityObject(
+      (entry as { individuality?: unknown } | null)?.individuality,
+      gradMatcher,
+      skillMatcher,
+    );
   }
 }
 
@@ -380,17 +537,7 @@ function translateKnowHowBooks(
 ): void {
   if (!Array.isArray(books)) return;
   for (const book of books) {
-    if (!book || typeof book !== 'object') continue;
-    const entries = (book as { userKnowHowBookIndividualities?: unknown })
-      .userKnowHowBookIndividualities;
-    if (!Array.isArray(entries)) continue;
-    for (const entry of entries) {
-      translateIndividualityObject(
-        (entry as { individuality?: unknown } | null)?.individuality,
-        gradMatcher,
-        skillMatcher,
-      );
-    }
+    translateKnowHowBookObject(book, gradMatcher, skillMatcher);
   }
 }
 
@@ -625,10 +772,25 @@ export function registerDefaultApiRoutes(
     translateSkillObject(rec.activeSkills, skillMatcher, gradMatcher);
     translateSkillObject(rec.passiveSkills, skillMatcher, gradMatcher);
     translateSkillObject(rec.quickSkills, skillMatcher, gradMatcher);
+    translateSkillObject(rec.limitBreaks, skillMatcher, gradMatcher);
     translateSkillObject(rec.memoryAppeal, skillMatcher, gradMatcher);
     translateAbilityObject(rec.abilities, gradMatcher, skillMatcher);
+    translateAbilityObject(rec.concertAbilities, gradMatcher, skillMatcher);
     translateSkillPanels(rec.skillPanels, skillMatcher, gradMatcher);
     translateIdolSkills((rec.userIdol as { idol?: unknown } | undefined)?.idol, skillMatcher, gradMatcher);
+  };
+
+  const translateAuditionReward = (
+    aud: unknown,
+    skillMatcher: TemplateTextMatcher,
+    gradMatcher: TemplateTextMatcher,
+  ): void => {
+    const reward = (aud as { clearReward?: Record<string, unknown> } | null)?.clearReward;
+    if (!reward || typeof reward !== 'object') return;
+    translateAbilityNameField(reward, 'name', gradMatcher, skillMatcher);
+    translateSkillObject(reward.activeSkill, skillMatcher, gradMatcher);
+    translateSkillObject(reward.passiveSkill, skillMatcher, gradMatcher);
+    translateAbilityObject(reward.ability, gradMatcher, skillMatcher);
   };
 
   const translateAuditionRewards = (
@@ -638,31 +800,33 @@ export function registerDefaultApiRoutes(
   ): void => {
     if (!Array.isArray(auditions)) return;
     for (const aud of auditions) {
-      const reward = (aud as { clearReward?: Record<string, unknown> } | null)?.clearReward;
-      if (!reward || typeof reward !== 'object') continue;
-      skillMatcher.translateField(reward, 'name');
-      translateSkillObject(reward.activeSkill, skillMatcher, gradMatcher);
-      translateSkillObject(reward.passiveSkill, skillMatcher, gradMatcher);
-      translateAbilityObject(reward.ability, gradMatcher, skillMatcher);
+      translateAuditionReward(aud, skillMatcher, gradMatcher);
     }
   };
 
-  const handleSkills: ApiHandler = async (data) => {
-    const [skillMatcher, gradMatcher] = await Promise.all([
-      repo.getTemplateMatcher('data/skill.csv'),
-      repo.getTemplateMatcher('data/etc/grad-skill.csv'),
-    ]);
-
-    if (Array.isArray(data)) {
-      for (const item of data) {
-        if (!item || typeof item !== 'object') continue;
-        const rec = item as Record<string, unknown>;
-        translateIdolSkills(rec.idol, skillMatcher, gradMatcher);
-        translateSupportIdolSkills(rec.supportIdol, skillMatcher, gradMatcher);
-      }
-      return;
+  const translateDeckMembersSkills = (
+    members: unknown,
+    skillMatcher: TemplateTextMatcher,
+    gradMatcher: TemplateTextMatcher,
+  ): void => {
+    if (!Array.isArray(members)) return;
+    for (const m of members) {
+      if (!m || typeof m !== 'object') continue;
+      const rec = m as Record<string, unknown>;
+      translateFesIdolSkills(rec.userFesIdol, skillMatcher, gradMatcher);
+      translateSupportIdolSkills(
+        (rec.userFightSupportIdol as { supportIdol?: unknown } | undefined)?.supportIdol,
+        skillMatcher,
+        gradMatcher,
+      );
     }
+  };
 
+  const applySkillsPayload = (
+    data: Record<string, unknown>,
+    skillMatcher: TemplateTextMatcher,
+    gradMatcher: TemplateTextMatcher,
+  ): void => {
     translateIdolSkills(data.idol, skillMatcher, gradMatcher);
     translateSupportIdolSkills(data.supportIdol, skillMatcher, gradMatcher);
     translateSupportIdolSkills(
@@ -684,9 +848,29 @@ export function registerDefaultApiRoutes(
     translateSkillObject(data.activeSkills, skillMatcher, gradMatcher);
     translateSkillObject(data.passiveSkills, skillMatcher, gradMatcher);
     translateSkillObject(data.quickSkills, skillMatcher, gradMatcher);
+    translateSkillObject(data.fanActiveSkills, skillMatcher, gradMatcher);
+    translateSkillObject(data.feverActiveSkill, skillMatcher, gradMatcher);
     translateAbilityObject(data.abilities, gradMatcher, skillMatcher);
     translateAbilityObject(data.userProduceAbilities, gradMatcher, skillMatcher);
     translateAbilityObject(data.produceAbilities, gradMatcher, skillMatcher);
+    if (data.concertEvent && typeof data.concertEvent === 'object') {
+      translateAbilityObject(
+        (data.concertEvent as { abilities?: unknown }).abilities,
+        gradMatcher,
+        skillMatcher,
+      );
+    }
+    if (Array.isArray(data.produceEvents)) {
+      for (const ev of data.produceEvents) {
+        if (ev && typeof ev === 'object') {
+          translateAbilityObject(
+            (ev as { abilities?: unknown }).abilities,
+            gradMatcher,
+            skillMatcher,
+          );
+        }
+      }
+    }
 
     translateFesIdolSkills(data.userFesIdol, skillMatcher, gradMatcher);
     if (Array.isArray(data.userFesIdols)) {
@@ -718,10 +902,12 @@ export function registerDefaultApiRoutes(
         translateSkillObject(rec.limitedSkill, skillMatcher, gradMatcher);
         translateSkillObject(rec.activeSkill, skillMatcher, gradMatcher);
         translateSkillObject(rec.passiveSkill, skillMatcher, gradMatcher);
+        translateSkillObject(rec.passiveSkills, skillMatcher, gradMatcher);
         translateAbilityObject(rec.ability, gradMatcher, skillMatcher);
       }
     }
     translateGrowthList(data.userProduceGrowths, skillMatcher, gradMatcher);
+    translateProduceGrowthObject(data.releasedProduceGrowth, skillMatcher, gradMatcher);
     if (Array.isArray(data.userProduceAreas)) {
       for (const area of data.userProduceAreas) {
         if (area && typeof area === 'object') {
@@ -733,6 +919,7 @@ export function registerDefaultApiRoutes(
         }
       }
     }
+    translateIndividualityObject(data.individuality, gradMatcher, skillMatcher);
     if (Array.isArray(data.individualities)) {
       for (const ind of data.individualities) {
         translateIndividualityObject(ind, gradMatcher, skillMatcher);
@@ -743,7 +930,21 @@ export function registerDefaultApiRoutes(
         translateIndividualityObject(ind, gradMatcher, skillMatcher);
       }
     }
+    translateKnowHowBookObject(data.userKnowHowBook, gradMatcher, skillMatcher);
     translateKnowHowBooks(data.userKnowHowBooks, gradMatcher, skillMatcher);
+    if (Array.isArray(data.userKnowHowBookPresets)) {
+      for (const preset of data.userKnowHowBookPresets) {
+        if (preset && typeof preset === 'object') {
+          translateKnowHowBooks(
+            (preset as { userKnowHowBooks?: unknown }).userKnowHowBooks,
+            gradMatcher,
+            skillMatcher,
+          );
+        }
+      }
+    }
+    translateAuditionReward(data.produceAudition, skillMatcher, gradMatcher);
+    translateAuditionReward(data.produceConcert, skillMatcher, gradMatcher);
     translateAuditionRewards(data.produceAuditions, skillMatcher, gradMatcher);
     if (Array.isArray(data.produceAuditionSchedules)) {
       for (const sch of data.produceAuditionSchedules) {
@@ -754,20 +955,60 @@ export function registerDefaultApiRoutes(
         );
       }
     }
+    translateDeckMembersSkills(
+      (data.userFesDeck as { userFesDeckMembers?: unknown } | undefined)?.userFesDeckMembers,
+      skillMatcher,
+      gradMatcher,
+    );
+    translateDeckMembersSkills(
+      (data.userFesEventDeck as { userFesEventDeckMembers?: unknown } | undefined)
+        ?.userFesEventDeckMembers,
+      skillMatcher,
+      gradMatcher,
+    );
+    translateDeckMembersSkills(
+      (data.userRaidDeck as { userRaidDeckMembers?: unknown } | undefined)?.userRaidDeckMembers,
+      skillMatcher,
+      gradMatcher,
+    );
     if (Array.isArray(data.userJointFesDecks)) {
       for (const deck of data.userJointFesDecks) {
-        const members = (deck as { userFesDeckMembers?: unknown })?.userFesDeckMembers;
-        if (!Array.isArray(members)) continue;
-        for (const m of members) {
-          if (!m || typeof m !== 'object') continue;
-          const rec = m as Record<string, unknown>;
-          translateFesIdolSkills(rec.userFesIdol, skillMatcher, gradMatcher);
-          translateSupportIdolSkills(
-            (rec.userFightSupportIdol as { supportIdol?: unknown } | undefined)?.supportIdol,
-            skillMatcher,
-            gradMatcher,
-          );
+        translateDeckMembersSkills(
+          (deck as { userFesDeckMembers?: unknown })?.userFesDeckMembers,
+          skillMatcher,
+          gradMatcher,
+        );
+      }
+    }
+  };
+
+  const handleSkills: ApiHandler = async (data) => {
+    const [skillMatcher, gradMatcher] = await Promise.all([
+      repo.getTemplateMatcher('data/skill.csv'),
+      repo.getTemplateMatcher('data/etc/grad-skill.csv'),
+    ]);
+
+    if (Array.isArray(data)) {
+      for (const item of data) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        translateIdolSkills(rec.idol, skillMatcher, gradMatcher);
+        translateSupportIdolSkills(rec.supportIdol, skillMatcher, gradMatcher);
+      }
+      return;
+    }
+
+    applySkillsPayload(data, skillMatcher, gradMatcher);
+
+    if (typeof data.gameData === 'string' && data.gameData.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(data.gameData) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object') {
+          applySkillsPayload(parsed, skillMatcher, gradMatcher);
+          data.gameData = JSON.stringify(parsed);
         }
+      } catch {
+        // Leave non-JSON gameData untouched
       }
     }
   };
@@ -779,19 +1020,30 @@ export function registerDefaultApiRoutes(
       'v2/userIdols',
       'userIdols/{num}',
       'userIdols/statusMax',
+      'userReserveIdols/userIdol/{num}',
       'userSupportIdols/{num}',
       'userSupportIdols/statusMax',
       'v2/userSupportIdols',
+      'userReserveSupportIdols/userSupportIdol/{num}',
       'userProduce(Teaching)?Idols/{num}',
+      'userProduceTeachingIdol',
       'userProduce(Teaching)?SupportIdols/{num}',
       'userFesIdols',
       'userFesIdols/{num}',
+      'earthUsers/{uuid}/userFesIdols/{num}',
       'userProduces',
       'userProduces/skillPanels',
+      'userProduceTeachings/skillPanels',
       'userProduces/growths',
+      'userProduceAbilities',
+      'userProduceAreas',
       'userKnowHowBooks',
+      'userKnowHowBooks/{num}',
+      'userKnowHowBookPresets',
+      'userDecks/{num}/userKnowHowBooks',
       'userDecks/{num}/userKnowHowBooks/recommend',
       'produces/{num}/decks',
+      'fes(Match)?Concert/actions/resume',
       'poker/produceDecks(\\?.*)?',
       'poker/fesDecks',
       'v2/userJointFesDecks',
@@ -802,14 +1054,31 @@ export function registerDefaultApiRoutes(
     'POST',
     [
       'userProduceAreas',
-      'userProduces/skillPanels/{num}',
+      'userProduceAbilities',
+      'userProduceAbilities/{num}',
+      'userProduce(Teaching)?s/skillPanels/{num}',
+      'userProduces/limitedSkills/{num}',
+      'userProduces/growths',
+      'userProduces/growths/{num}',
+      'userProduceKnowHowBooks',
       'produces/actions/(resume|next|act|endWeek|result|finish)',
+      'produceTeachings/resume',
+      'produces/auditions/autoFinish',
+      'produces/concerts/autoFinish',
+      'produces/({num}/audition|concert)/actions/(start|finish)',
+      'produceTeachings/(auditions|concerts)/start',
       'produces/{num}/actions/ready',
+      'fes(Match|Raid|Tower)?Concert/actions/start',
+      'fes(Match)?Concert/actions/resume',
     ],
     handleSkills,
   );
   router.register('PUT', ['userProduces/growths'], handleSkills);
-  router.register('PATCH', ['poker/produceDecks/{num}', 'userProduces/releasedSkills'], handleSkills);
+  router.register(
+    'PATCH',
+    ['poker/produceDecks/{num}', 'userProduces/releasedSkills', 'userKnowHowBooks/{num}'],
+    handleSkills,
+  );
 
   // 4. Album & Event Titles
   const handleTitles: ApiHandler = async (data) => {
@@ -1012,6 +1281,8 @@ export function registerDefaultApiRoutes(
       'produces/{num}/actions/ready',
       'userSupportIdols/{num}/produceExSkills/{num}/actions/set',
       'produces/actions/(resume|next|act)',
+      'produces/auditions/autoFinish',
+      'produces/concerts/autoFinish',
       'userProduces/skillPanels/{num}',
     ],
     handleSupportSkills,

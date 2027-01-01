@@ -45,4 +45,31 @@ describe('PIXI text matcher with typewriter protection', () => {
     matcher.setDictionaries(new Map([['CV.', 'CV：']]), new Map());
     expect(matcher.translateStaticText('CV.')).toBe('CV：');
   });
+
+  it('never injects newlines from wrapped UI button labels into single-line inline skill texts', () => {
+    const matcher = new PixiTextMatcher({
+      commonMap: new Map([
+        ['ライブスキル\n生成', '演出技能\n生成'],
+        ['ライブスキル\n交換数UP', '演出技能\n交换数UP'],
+        ['プレリュード\nコレクション', '序曲\n精选'],
+        ['Appeal\nUP', 'Appeal\nUP'],
+        ['アルファベット\nカード', '字母\n卡牌'],
+        ['アルファベットカード', '字母牌'],
+      ]),
+    });
+
+    // Exact multi-line UI filter buttons keep their intended line break
+    expect(matcher.translateStaticText('ライブスキル\n生成')).toBe('演出技能\n生成');
+    expect(matcher.translateStaticText('ライブスキル\n交換数UP')).toBe('演出技能\n交换数UP');
+    expect(matcher.translateStaticText('アルファベット\nカード')).toBe('字母\n卡牌');
+
+    // Single-line inline texts must NOT inherit `\n` from wrapped button labels
+    expect(matcher.translateStaticText('ライブスキル生成')).toBe('演出技能生成');
+    expect(matcher.translateStaticText('ライブスキル交換数UP')).toBe('演出技能交换数UP');
+    expect(matcher.translateStaticText('プレリュードコレクション')).toBe('序曲精选');
+    // ASCII words joined across a collapsed newline get a space
+    expect(matcher.translateStaticText('AppealUP')).toBe('Appeal UP');
+    // When both single-line and wrapped keys exist, single-line wins for single-line input
+    expect(matcher.translateStaticText('アルファベットカード')).toBe('字母牌');
+  });
 });

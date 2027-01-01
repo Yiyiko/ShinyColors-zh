@@ -2,6 +2,16 @@ import { normalizeLookupText } from './normalize';
 
 export const STORY_TAG_MARKER = '\u200c';
 const PURE_NUMERIC_OR_PUNCT_RE = /^[0-9０-９\s.,:/%+()\-~〜!！?？]+$/;
+const ASCII_WORD_CHAR_RE = /[A-Za-z0-9]/;
+
+function collapseInjectedNewlines(text: string): string {
+  return text.replace(/[ \t\u3000]*\n+[ \t\u3000]*/g, (_match, offset: number, whole: string) => {
+    const prev = offset > 0 ? whole[offset - 1] : '';
+    const nextIdx = offset + _match.length;
+    const next = nextIdx < whole.length ? whole[nextIdx] : '';
+    return ASCII_WORD_CHAR_RE.test(prev) && ASCII_WORD_CHAR_RE.test(next) ? ' ' : '';
+  });
+}
 
 export interface TextMatcherOptions {
   commonMap?: ReadonlyMap<string, string>;
@@ -44,7 +54,16 @@ export class PixiTextMatcher {
 
   private rebuildNoWrapIndexes(): void {
     this.commonNoWrapMap.clear();
+    // Pass 1: prefer single-line dictionary entries so compact lookup never picks a wrapped button label over an inline term.
     for (const [k, v] of this.commonMap) {
+      if (k.includes('\n')) continue;
+      const compact = k.replace(/[\s\u3000]+/g, '');
+      if (compact && !this.commonNoWrapMap.has(compact)) {
+        this.commonNoWrapMap.set(compact, v);
+      }
+    }
+    for (const [k, v] of this.commonMap) {
+      if (!k.includes('\n')) continue;
       const compact = k.replace(/[\s\u3000]+/g, '');
       if (compact && !this.commonNoWrapMap.has(compact)) {
         this.commonNoWrapMap.set(compact, v);
@@ -52,6 +71,14 @@ export class PixiTextMatcher {
     }
     this.typeTextNoWrapMap.clear();
     for (const [k, v] of this.typeTextMap) {
+      if (k.includes('\n')) continue;
+      const compact = k.replace(/[\s\u3000]+/g, '');
+      if (compact && !this.typeTextNoWrapMap.has(compact)) {
+        this.typeTextNoWrapMap.set(compact, v);
+      }
+    }
+    for (const [k, v] of this.typeTextMap) {
+      if (!k.includes('\n')) continue;
       const compact = k.replace(/[\s\u3000]+/g, '');
       if (compact && !this.typeTextNoWrapMap.has(compact)) {
         this.typeTextNoWrapMap.set(compact, v);
@@ -110,13 +137,17 @@ export class PixiTextMatcher {
     if (cached !== undefined) return cached === null ? text : cached;
 
     const key = normalizeLookupText(text);
-    const compact = key.replace(/[\s\u3000]+/g, '');
-    const hit =
-      this.commonMap.get(key) ??
-      this.commonNoWrapMap.get(compact) ??
-      this.typeTextMap.get(key) ??
-      this.typeTextNoWrapMap.get(compact) ??
-      null;
+    const exactHit = this.commonMap.get(key) ?? this.typeTextMap.get(key) ?? null;
+    let hit: string | null = exactHit;
+    if (hit === null) {
+      const compact = key.replace(/[\s\u3000]+/g, '');
+      const compactHit = this.commonNoWrapMap.get(compact) ?? this.typeTextNoWrapMap.get(compact) ?? null;
+      if (compactHit !== null) {
+        // Never inject line breaks from wrapped UI button labels (e.g. `ライブスキル\n生成`)
+        // into single-line inline strings (e.g. skill rich-text spans followed by `/`).
+        hit = !key.includes('\n') && compactHit.includes('\n') ? collapseInjectedNewlines(compactHit) : compactHit;
+      }
+    }
 
     if (this.staticCache.size >= 4000) this.staticCache.clear();
     this.staticCache.set(text, hit);

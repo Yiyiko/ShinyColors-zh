@@ -11,6 +11,7 @@ $nameのアピール値を$percentUP,$1的Appeal值$2UP,
 ロールモデル,典范,text
 タフネス,坚韧,text
 一致団結,团结一致,text
+昂揚,昂扬,text
 昂揚(G.R.A.D.),昂扬(G.R.A.D.),text
 越える絆（アンティーカ×シーズ）,跨越之绊（L'Antica×SHHis）,text
 越える絆（放クラ×ストレイ）,跨越之绊（放课后×Straylight）,text
@@ -41,6 +42,14 @@ Da,Da,noun
 Vi,Vi,noun
 Me,Me,noun
 SP,SP,noun
+親愛度,亲爱度,noun
+※習得可能アビリティ,※可习得能力,
+G.R.A.D.予選,G.R.A.D.预选,
+G.R.A.D.決勝,G.R.A.D.决胜,
+WING優勝,W.I.N.G.优胜,
+WING準決勝,W.I.N.G.半决赛,
+エントリーライブ成功,入门Live成功,
+エントリーライブ,入门Live,
 フェスユニット編成時にすべての基礎能力値$percent,编入Fes队伍时所有基础能力值$1,
 基礎能力値UP（+3%）(W.I.N.G.),基础能力值UP（+3%）(W.I.N.G.),text
 基礎能力値UP（＋3%）,基础能力值UP（＋3%）,text

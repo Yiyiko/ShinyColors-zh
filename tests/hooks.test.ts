@@ -89,6 +89,10 @@ function createMockRepo(): DataRepository {
       '[コスト:$num],[消耗:$1],',
       'プラスアピール,Plus Appeal,',
       'グローアップアピール,Grow Up Appeal,',
+      'ライブスキル生成,演出技能生成,',
+      '交換数UP,交换数UP,',
+      '[$num回],[$1次],',
+      'コメティック,CoMETIK,noun',
     ].join('\n') + '\n',
     'data/title.csv': 'text,trans,type\nW.I.N.G.編,W.I.N.G.篇,text\n',
     'data/profile.csv': 'id,unit,hobby\n1,illumination STARS,散步\n',
@@ -112,6 +116,18 @@ function createMockRepo(): DataRepository {
       'アピールUP（思い出高）,AppealUP（高回忆值）,text',
       'アピールUP（思い出低）,AppealUP（低回忆值）,text',
       '人気者,人气之星,text',
+      'パーフェクトリィ,无暇,text',
+      'ロマンチスト,浪漫主义者,text',
+      'メンタリスト,心理大师,text',
+      'スペシャリスト（ボーカル）,专家（Vocal）,text',
+      'クイックスタート,快速启动,text',
+      'スパート,冲刺,text',
+      'エース（Vocal）,王牌（Vocal）,text',
+      '※習得可能アビリティ,※可习得能力,',
+      'G.R.A.D.予選,G.R.A.D.预选,',
+      'G.R.A.D.決勝,G.R.A.D.决胜,',
+      'エントリーライブ成功,入门Live成功,',
+      'エントリーライブ,入门Live,',
       'オールラウンダー,全才,',
       '全ブロックのファン満足度$percent以上,全区域的粉丝满足度$1以上,',
       'いずれかのひらめき,任意灵感,text',
@@ -1393,5 +1409,66 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     expect(result.produceStaffEndingComments[0].comment).toBe(
       '制作人辛苦了\n那么等一下试试参加Fes吧！',
     );
+
+    // 5. GET & POST userProduceAbilities (G.R.A.D. in-produce ability learning screen)
+    const gradLearn = await dispatchViaQueue('GET', 'userProduceAbilities', {
+      userProduceIdol: {
+        abilities: [{ name: 'パーフェクトリィ', comment: 'すべてのアピール値を10%UP' }],
+      },
+      userProduceAbilities: [
+        { ability: { name: 'ロマンチスト', comment: 'すべてのアピール値を＋5%' } },
+        { ability: { name: 'メンタリスト', comment: 'すべてのアピール値を＋5%' } },
+        { ability: { name: 'スペシャリスト（ボーカル）', comment: 'フェスユニット編成時にVocalボーナスを＋3％' } },
+      ],
+    });
+    expect(gradLearn.userProduceIdol.abilities[0].name).toBe('无暇');
+    expect(gradLearn.userProduceAbilities[0].ability.name).toBe('浪漫主义者');
+    expect(gradLearn.userProduceAbilities[1].ability.name).toBe('心理大师');
+    expect(gradLearn.userProduceAbilities[2].ability.name).toBe('专家（Vocal）');
+
+    const gradLearnPost = await dispatchViaQueue('POST', 'userProduceAbilities', {
+      userProduceAbilities: [{ ability: { name: 'ロマンチスト' } }],
+    });
+    expect(gradLearnPost.userProduceAbilities[0].ability.name).toBe('浪漫主义者');
+
+    // 6. Know-how books with `(G.R.A.D.)` suffixes and quoted `※習得可能アビリティ「...」` descriptions
+    const khGrad = await dispatchViaQueue('GET', 'userKnowHowBooks', {
+      individualities: [
+        { name: 'G.R.A.D.予選', description: 'すべてのアピール値を＋3%' },
+        { name: 'G.R.A.D.決勝', description: 'すべてのアピール値を＋5%' },
+        { name: 'クイックスタート(G.R.A.D.)', description: 'すべてのアピール値を10%UP' },
+        { name: 'スパート(G.R.A.D.)', description: 'すべてのアピール値を30%UP' },
+        { name: 'エース（Vocal）(G.R.A.D.)', description: 'フェスユニット編成時にVocalボーナスを＋20%' },
+        {
+          name: 'パーフェクトリィ(G.R.A.D.)',
+          description: 'すべてのアピール値を10%UP　※習得可能アビリティ「パーフェクトリィ」',
+        },
+        { name: '人気者＋', description: 'すべてのアピール値を＋5%' },
+      ],
+    });
+    expect(khGrad.individualities[0].name).toBe('G.R.A.D.预选');
+    expect(khGrad.individualities[1].name).toBe('G.R.A.D.决胜');
+    expect(khGrad.individualities[2].name).toBe('快速启动(G.R.A.D.)');
+    expect(khGrad.individualities[3].name).toBe('冲刺(G.R.A.D.)');
+    expect(khGrad.individualities[4].name).toBe('王牌（Vocal）(G.R.A.D.)');
+    expect(khGrad.individualities[5].name).toBe('无暇(G.R.A.D.)');
+    expect(khGrad.individualities[5].description).toBe('所有的Appeal值10%UP　※可习得能力「无暇」');
+    expect(khGrad.individualities[6].name).toBe('人气之星＋');
+
+    // 7. S.T.E.P. / say "Halo" autoFinish releasedProduceGrowth + inline ライブスキル生成
+    const autoFinish = await dispatchViaQueue('POST', 'produces/concerts/autoFinish', {
+      releasedProduceGrowth: {
+        name: 'エントリーライブ成功',
+        ability: { name: 'エントリーライブ', comment: 'すべてのアピール値を＋3%' },
+      },
+      userProduceIdol: {
+        activeSkills: [{ comment: 'Vocal20％UP/ライブスキル生成/交換数UP[1回]' }],
+        concertAbilities: [{ name: 'ロマンチスト' }],
+      },
+    });
+    expect(autoFinish.releasedProduceGrowth.name).toBe('入门Live成功');
+    expect(autoFinish.releasedProduceGrowth.ability.name).toBe('入门Live');
+    expect(autoFinish.userProduceIdol.activeSkills[0].comment).toBe('Vo提升20％/演出技能生成/交换数UP[1次]');
+    expect(autoFinish.userProduceIdol.concertAbilities[0].name).toBe('浪漫主义者');
   });
 });
