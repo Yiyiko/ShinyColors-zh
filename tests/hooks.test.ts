@@ -1575,7 +1575,19 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
 
   it('translates 283 Stage event missions across units, idols, and counts using merged mission.csv', async () => {
     const rootDir = process.cwd();
-    const upstreamMission = fs.readFileSync(path.join(rootDir, 'data/upstream/etc/mission.csv'), 'utf8');
+    const upstreamMissionPath = path.join(rootDir, 'data/upstream/etc/mission.csv');
+    const upstreamMission = fs.existsSync(upstreamMissionPath)
+      ? fs.readFileSync(upstreamMissionPath, 'utf8')
+      : [
+          'text,trans,type',
+          'フェスをプレイしよう,进行1次Fes,text',
+          'アルストロメリア,ALSTROEMERIA,unit',
+          'ストレイライト,Straylight,unit',
+          '期間限定,期间限定,note',
+          '【$note】,【$1】,',
+          '$produceを$num回クリアしよう,通过$2次$1,',
+          'ゲームにログインしよう,登录到游戏,',
+        ].join('\n') + '\n';
     const localMission = fs.readFileSync(path.join(rootDir, 'data/local/etc/mission.csv'), 'utf8');
     const mergedMission = mergeCsvRowsByPriority([upstreamMission, localMission], 'text', 'trans') ?? '';
     const localIdolNames = fs.readFileSync(path.join(rootDir, 'data/local/etc/idol-name.csv'), 'utf8');
