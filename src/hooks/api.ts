@@ -507,9 +507,25 @@ function translateIndividualityObject(
   const rec = ind as Record<string, unknown>;
   translateAbilityNameField(rec, 'name', gradMatcher, skillMatcher);
   translateAbilityDescriptionField(rec, 'description', gradMatcher, skillMatcher);
+  translateSkillObject(rec.activeSkill, skillMatcher, gradMatcher);
+  translateSkillObject(rec.passiveSkill, skillMatcher, gradMatcher);
+  translateAbilityObject(rec.ability, gradMatcher, skillMatcher);
   if (rec.growth && typeof rec.growth === 'object') {
     translateProduceGrowthObject(rec.growth, skillMatcher, gradMatcher);
   }
+}
+
+function translateKnowHowBookIndividualityEntry(
+  entry: unknown,
+  gradMatcher: TemplateTextMatcher,
+  skillMatcher: TemplateTextMatcher,
+): void {
+  if (!entry || typeof entry !== 'object') return;
+  translateIndividualityObject(
+    (entry as { individuality?: unknown }).individuality,
+    gradMatcher,
+    skillMatcher,
+  );
 }
 
 function translateKnowHowBookObject(
@@ -522,11 +538,7 @@ function translateKnowHowBookObject(
     .userKnowHowBookIndividualities;
   if (!Array.isArray(entries)) return;
   for (const entry of entries) {
-    translateIndividualityObject(
-      (entry as { individuality?: unknown } | null)?.individuality,
-      gradMatcher,
-      skillMatcher,
-    );
+    translateKnowHowBookIndividualityEntry(entry, gradMatcher, skillMatcher);
   }
 }
 
@@ -586,6 +598,10 @@ export function registerDefaultApiRoutes(
     translateMissionList(data.specialUserMissions, missionMatcher, itemMatcher);
     translateMissionList(data.reportUserMissions, missionMatcher, itemMatcher);
     translateMissionList(data.lectureMissions, missionMatcher, itemMatcher);
+    translateMissionList(data.fesMatchRankingUserMissions, missionMatcher, itemMatcher);
+    translateMissionList(data.pointUserMissions, missionMatcher, itemMatcher);
+    translateMissionList(data.lapUserMissions, missionMatcher, itemMatcher);
+    translateMissionList(data.best_scoreUserMissions, missionMatcher, itemMatcher);
     if (Array.isArray(data.eventUserMissions)) {
       for (const grp of data.eventUserMissions) {
         translateMissionList((grp as { userMissions?: unknown })?.userMissions, missionMatcher, itemMatcher);
@@ -932,14 +948,58 @@ export function registerDefaultApiRoutes(
     }
     translateKnowHowBookObject(data.userKnowHowBook, gradMatcher, skillMatcher);
     translateKnowHowBooks(data.userKnowHowBooks, gradMatcher, skillMatcher);
+    translateKnowHowBookIndividualityEntry(
+      data.userKnowHowBookIndividuality,
+      gradMatcher,
+      skillMatcher,
+    );
+    if (Array.isArray(data.userKnowHowBookIndividualityHistories)) {
+      for (const hist of data.userKnowHowBookIndividualityHistories) {
+        translateKnowHowBookIndividualityEntry(hist, gradMatcher, skillMatcher);
+      }
+    }
+    if (Array.isArray(data.userKnowHowBookHistories)) {
+      for (const hist of data.userKnowHowBookHistories) {
+        const books = (hist as { userKnowHowBookHistoryBooks?: unknown } | null)
+          ?.userKnowHowBookHistoryBooks;
+        if (Array.isArray(books)) {
+          for (const item of books) {
+            translateKnowHowBookObject(
+              (item as { userKnowHowBook?: unknown } | null)?.userKnowHowBook,
+              gradMatcher,
+              skillMatcher,
+            );
+          }
+        }
+      }
+    }
     if (Array.isArray(data.userKnowHowBookPresets)) {
       for (const preset of data.userKnowHowBookPresets) {
         if (preset && typeof preset === 'object') {
-          translateKnowHowBooks(
-            (preset as { userKnowHowBooks?: unknown }).userKnowHowBooks,
-            gradMatcher,
-            skillMatcher,
-          );
+          const rec = preset as {
+            userKnowHowBooks?: unknown;
+            userKnowHowBookPresetBooks?: unknown;
+          };
+          translateKnowHowBooks(rec.userKnowHowBooks, gradMatcher, skillMatcher);
+          if (Array.isArray(rec.userKnowHowBookPresetBooks)) {
+            for (const item of rec.userKnowHowBookPresetBooks) {
+              translateKnowHowBookObject(
+                (item as { userKnowHowBook?: unknown } | null)?.userKnowHowBook,
+                gradMatcher,
+                skillMatcher,
+              );
+            }
+          }
+        }
+      }
+    }
+    if (data.knowHowBookPacking && typeof data.knowHowBookPacking === 'object') {
+      const packingEntries = (
+        data.knowHowBookPacking as { knowHowBookPackingIndividualities?: unknown }
+      ).knowHowBookPackingIndividualities;
+      if (Array.isArray(packingEntries)) {
+        for (const item of packingEntries) {
+          translateKnowHowBookIndividualityEntry(item, gradMatcher, skillMatcher);
         }
       }
     }
@@ -1039,7 +1099,9 @@ export function registerDefaultApiRoutes(
       'userProduceAreas',
       'userKnowHowBooks',
       'userKnowHowBooks/{num}',
+      'userKnowHowBooks/actions/detailIndividuality\\?.*',
       'userKnowHowBookPresets',
+      'knowHowBookPackings/{num}',
       'userDecks/{num}/userKnowHowBooks',
       'userDecks/{num}/userKnowHowBooks/recommend',
       'produces/{num}/decks',
@@ -1061,7 +1123,9 @@ export function registerDefaultApiRoutes(
       'userProduces/growths',
       'userProduces/growths/{num}',
       'userProduceKnowHowBooks',
-      'produces/actions/(resume|next|act|endWeek|result|finish)',
+      'userKnowHowBookHistories',
+      'userKnowHowBooks/actions/(redraw|add|delete)Individuality',
+      'produces/actions/(resume|next|act|endWeek|result|finish|individualitiesRedraw)',
       'produceTeachings/resume',
       'produces/auditions/autoFinish',
       'produces/concerts/autoFinish',

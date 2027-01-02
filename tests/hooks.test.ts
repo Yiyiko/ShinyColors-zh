@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { mergeCsvRowsByPriority } from '../pipeline/merge';
 import { MemoryCache } from '../src/data/cache-idb';
 import { DataRepository } from '../src/data/repository';
 import { StoryEditorStore } from '../src/dev/story-editor';
@@ -1470,5 +1473,189 @@ describe('P3 feature hooks end-to-end with mock game modules', () => {
     expect(autoFinish.releasedProduceGrowth.ability.name).toBe('入门Live');
     expect(autoFinish.userProduceIdol.activeSkills[0].comment).toBe('Vo提升20％/演出技能生成/交换数UP[1次]');
     expect(autoFinish.userProduceIdol.concertAbilities[0].name).toBe('浪漫主义者');
+
+    // 8. Know-how book redraw / history / preset / packing endpoints
+    const redrawProduce = await dispatchViaQueue('POST', 'produces/actions/individualitiesRedraw', {
+      userKnowHowBooks: [
+        {
+          userKnowHowBookIndividualities: [
+            {
+              individuality: {
+                name: 'パーフェクトリィ(G.R.A.D.)',
+                description: 'すべてのアピール値を10%UP　※習得可能アビリティ「パーフェクトリィ」',
+                ability: { name: 'ロマンチスト', comment: 'すべてのアピール値を＋5%' },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(redrawProduce.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.name).toBe(
+      '无暇(G.R.A.D.)',
+    );
+    expect(redrawProduce.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.description).toBe(
+      '所有的Appeal值10%UP　※可习得能力「无暇」',
+    );
+    expect(redrawProduce.userKnowHowBooks[0].userKnowHowBookIndividualities[0].individuality.ability.name).toBe(
+      '浪漫主义者',
+    );
+
+    const redrawShelf = await dispatchViaQueue('POST', 'userKnowHowBooks/actions/redrawIndividuality', {
+      userKnowHowBookIndividuality: {
+        individuality: { name: '人気者＋', description: 'すべてのアピール値を＋5%' },
+      },
+    });
+    expect(redrawShelf.userKnowHowBookIndividuality.individuality.name).toBe('人气之星＋');
+    expect(redrawShelf.userKnowHowBookIndividuality.individuality.description).toBe('所有的Appeal值＋5%');
+
+    const redrawDetail = await dispatchViaQueue(
+      'GET',
+      'userKnowHowBooks/actions/detailIndividuality?userKnowHowBookIndividualityId=98765',
+      {
+        userKnowHowBookIndividualityHistories: [
+          { individuality: { name: 'クイックスタート(G.R.A.D.)', description: 'すべてのアピール値を10%UP' } },
+        ],
+      },
+    );
+    expect(redrawDetail.userKnowHowBookIndividualityHistories[0].individuality.name).toBe('快速启动(G.R.A.D.)');
+    expect(redrawDetail.userKnowHowBookIndividualityHistories[0].individuality.description).toBe(
+      '所有的Appeal值10%UP',
+    );
+
+    const khHistories = await dispatchViaQueue('POST', 'userKnowHowBookHistories', {
+      userKnowHowBookHistories: [
+        {
+          userKnowHowBookHistoryBooks: [
+            {
+              userKnowHowBook: {
+                userKnowHowBookIndividualities: [
+                  { individuality: { name: '人気者', description: 'すべてのアピール値を＋3%' } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      khHistories.userKnowHowBookHistories[0].userKnowHowBookHistoryBooks[0].userKnowHowBook
+        .userKnowHowBookIndividualities[0].individuality.name,
+    ).toBe('人气之星');
+
+    const khPresets = await dispatchViaQueue('GET', 'userKnowHowBookPresets', {
+      userKnowHowBookPresets: [
+        {
+          presetNum: 1,
+          userKnowHowBookPresetBooks: [
+            {
+              userKnowHowBook: {
+                userKnowHowBookIndividualities: [
+                  { individuality: { name: 'スパート(G.R.A.D.)', description: 'すべてのアピール値を30%UP' } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      khPresets.userKnowHowBookPresets[0].userKnowHowBookPresetBooks[0].userKnowHowBook
+        .userKnowHowBookIndividualities[0].individuality.name,
+    ).toBe('冲刺(G.R.A.D.)');
+
+    const khPacking = await dispatchViaQueue('GET', 'knowHowBookPackings/12', {
+      knowHowBookPacking: {
+        knowHowBookPackingIndividualities: [
+          { individuality: { name: 'G.R.A.D.決勝', description: 'すべてのアピール値を＋5%' } },
+        ],
+      },
+    });
+    expect(khPacking.knowHowBookPacking.knowHowBookPackingIndividualities[0].individuality.name).toBe('G.R.A.D.决胜');
+  });
+
+  it('translates 283 Stage event missions across units, idols, and counts using merged mission.csv', async () => {
+    const rootDir = process.cwd();
+    const upstreamMission = fs.readFileSync(path.join(rootDir, 'data/upstream/etc/mission.csv'), 'utf8');
+    const localMission = fs.readFileSync(path.join(rootDir, 'data/local/etc/mission.csv'), 'utf8');
+    const mergedMission = mergeCsvRowsByPriority([upstreamMission, localMission], 'text', 'trans') ?? '';
+    const localIdolNames = fs.readFileSync(path.join(rootDir, 'data/local/etc/idol-name.csv'), 'utf8');
+
+    const files: Record<string, string> = {
+      'manifest.json': JSON.stringify({
+        version: '0.3.46',
+        generatedAt: '2027-01-02T00:00:00Z',
+        upstreamCommit: 'test',
+        files: {
+          'data/etc/mission.csv': 'h_mis_merged',
+          'data/etc/item.csv': 'h_itm',
+          'data/etc/idol-name.csv': 'h_idn',
+        },
+      }),
+      'data/etc/mission.csv': mergedMission,
+      'data/etc/item.csv': 'text,trans,type\nステージP,舞台P,text\n',
+      'data/etc/idol-name.csv': localIdolNames,
+    };
+    const repo = new DataRepository({
+      customSource: 'https://example.test/',
+      cache: new MemoryCache(),
+      fetcher: async (url) => {
+        const key = url.replace('https://example.test/', '').split('?')[0];
+        if (!(key in files)) throw new Error(`404 ${key}`);
+        return files[key];
+      },
+    });
+    const diag = new DiagnosticsStore();
+    const editor = new StoryEditorStore();
+    const fakeProto = { push: Array.prototype.push };
+
+    installApiHook({ modules: makeModules(), repo, diag, editor }, { targetArrayProto: fakeProto });
+
+    const queue: any[] = [];
+    let captured: any = null;
+    const item = {
+      method: 'GET',
+      path: 'userMissions',
+      options: {},
+      resolve: (res: any) => {
+        captured = res.body;
+      },
+    };
+    fakeProto.push.call(queue, item);
+    await queue[0].resolve({
+      body: {
+        eventUserMissions: [
+          {
+            userMissions: [
+              { mission: { comment: '【２８３ステージ】アルストロメリアの誰か一人をプロデュースして1回クリアしよう' } },
+              { mission: { comment: '【２８３ステージ】アルストロメリアの誰か一人をプロデュースして2回クリアしよう' } },
+              { mission: { comment: '【２８３ステージ】ストレイライトの誰か一人をプロデュースして1回クリアしよう' } },
+              { mission: { comment: '【２８３ステージ】コメティックの誰か一人をプロデュースして2回クリアしよう' } },
+              { mission: { comment: '【２８３ステージ】大崎甘奈をプロデュースして1回クリアしよう' } },
+              { mission: { comment: '【２８３ステージ】郁田はるきをプロデュースして2回クリアしよう' } },
+              { mission: { comment: '【２８３ステージ】２８３ステージを15回プロデュースしよう' } },
+              { mission: { comment: '【２８３ステージ】２８３ステージを3回クリアしよう' } },
+              { mission: { comment: '【期間限定】ゲームにログインしよう' } },
+            ],
+          },
+        ],
+        fesMatchRankingUserMissions: [
+          { mission: { comment: 'フェスをプレイしよう' } },
+        ],
+      },
+    });
+
+    const comments = captured.eventUserMissions[0].userMissions.map((u: any) => u.mission.comment);
+    expect(comments).toEqual([
+      '【283舞台】培育ALSTROEMERIA的任意一人并通关1次吧',
+      '【283舞台】培育ALSTROEMERIA的任意一人并通关2次吧',
+      '【283舞台】培育Straylight的任意一人并通关1次吧',
+      '【283舞台】培育CoMETIK的任意一人并通关2次吧',
+      '【283舞台】培育大崎甘奈并通关1次吧',
+      '【283舞台】培育郁田阳希并通关2次吧',
+      '【283舞台】培育15次283舞台吧',
+      '【283舞台】通过3次283舞台',
+      '【期间限定】登录到游戏',
+    ]);
+    expect(captured.fesMatchRankingUserMissions[0].mission.comment).toBe('进行1次Fes');
   });
 });
